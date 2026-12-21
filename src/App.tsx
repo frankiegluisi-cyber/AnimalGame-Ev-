@@ -1,0 +1,1693 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  applyCareDecay,
+  createInitialSaveState,
+  sanitizePetName,
+  type PetEmotion,
+  type PetSaveState,
+  type RoomScene,
+  type SnackItem,
+} from './game/petEngine';
+import {
+  estimateSpeechWatchdogMs,
+  evaluateGentleNudge,
+  generateLocalReply,
+  getDancePartyReaction,
+  getDressUpReaction,
+  getFeedReaction,
+  getGentleNudgeLine,
+  getTickleComboLine,
+  getTickleReaction,
+  NUDGE_BATH_MAX_MS,
+  NUDGE_BATH_MIN_MS,
+  NUDGE_FEED_MAX_MS,
+  NUDGE_FEED_MIN_MS,
+  pickRandomNudgeIntervalMs,
+  selectBestWarmEnglishVoice,
+  type ActiveMode,
+  type CompanionCue,
+  type DancePadId,
+  type GentleNudgeKind,
+  type TickleSpotId,
+} from './game/localCompanion';
+import { soundFx } from './game/soundFx';
+import {
+  PipCharacterRig,
+  type BathFoamSpot,
+  type BathSmudge,
+} from './components/PipCharacterRig';
+import { TitleOverlay } from './components/TitleOverlay';
+import { CareHudAndDock, type VoiceStatus } from './components/CareHudAndDock';
+import {
+  DraggableCareTools,
+  type DressUpDragItem,
+  type PlaySubMode,
+  type SillyToyItem,
+} from './components/DraggableCareTools';
+import {
+  EnchantedGuideLine,
+  type GuideSegment,
+} from './components/EnchantedGuideLine';
+import { PauseModal, RenameModal } from './components/RenameModal';
+import { CoinIcon } from './components/HudIcons';
+import livingRoomImg from './assets/images/pip_living_room_1797784817200.jpg';
+import bathRoomImg from './assets/images/pip_bath_room_1797784819393.jpg';
+import nightRoomImg from './assets/images/pip_night_room_1797784818557.jpg';
+
+// === CONFIG ===
+type GameShellState = 'title' | 'playing' | 'paused';
+
+const SAVE_STORAGE_KEY = 'evie_pip_virtual_pet_save_v1';
+const SILENCE_DEBOUNCE_MS = 950;
+const SPEECH_POST_CANCEL_DELAY_MS = 20;
+const RESUME_LISTENING_COOLDOWN_MS = 200;
+
+interface FlyingCoinPop {
+  id: number;
+  amount: number;
+  x: number;
+  y: number;
+  dx: number;
+  dy: number;
+}
+
+interface FloatingWandBubble {
+  id: number;
+  x: number;
+  y: number;
+  size: number;
+  hue: number;
+}
+
+// Minimal typed Web Speech API shapes for cross-browser TypeScript safety
+interface BrowserSpeechRecognitionAlternative {
+  transcript: string;
+}
+interface BrowserSpeechRecognitionResult {
+  readonly isFinal: boolean;
+  readonly length: number;
+  [index: number]: BrowserSpeechRecognitionAlternative;
+}
+interface BrowserSpeechRecognitionResultList {
+  readonly length: number;
+  [index: number]: BrowserSpeechRecognitionResult;
+}
+interface BrowserSpeechRecognitionEvent {
+  readonly resultIndex: number;
+  readonly results: BrowserSpeechRecognitionResultList;
+}
+interface BrowserSpeechRecognitionErrorEvent {
+  readonly error: string;
+}
+interface BrowserSpeechRecognition {
+  continuous: boolean;
+  interimResults: boolean;
+  lang: string;
+  onstart: (() => void) | null;
+  onresult: ((event: BrowserSpeechRecognitionEvent) => void) | null;
+  onerror: ((event: BrowserSpeechRecognitionErrorEvent) => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+  abort: () => void;
+}
+type SpeechRecognitionCtor = new () => BrowserSpeechRecognition;
+
+function getSpeechRecognitionCtor(): SpeechRecognitionCtor | null {
+  if (typeof window === 'undefined') return null;
+  const w = window as unknown as {
+    SpeechRecognition?: SpeechRecognitionCtor;
+    webkitSpeechRecognition?: SpeechRecognitionCtor;
+  };
+  return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null;
+}
+
+function createInitialBathSmudges(): BathSmudge[] {
+  return [
+    { id: 'smudge-cheek-l', x: 152, y: 198, r: 17, cleaned: false },
+    { id: 'smudge-cheek-r', x: 248, y: 196, r: 16, cleaned: false },
+    { id: 'smudge-belly', x: 198, y: 274, r: 21, cleaned: false },
+    { id: 'smudge-paw', x: 162, y: 318, r: 15, cleaned: false },
+  ];
+}
+
+const ROOM_BACKDROPS: Record<
+  RoomScene,
+  { src: string; alt: string; fallbackGradient: string }
+> = {
+  living: {
+    src: livingRoomImg,
+    alt: 'Warm sunlit storybook cottage living room',
+    fallbackGradient:
+      'radial-gradient(circle at 50% 35%, #FFF8E1 0%, #EFE2C6 65%, #D8C19B 100%)',
+  },
+  bath: {
+    src: bathRoomImg,
+    alt: 'Sunny storybook cottage bubble bathroom',
+    fallbackGradient:
+      'radial-gradient(circle at 50% 30%, #E3F7FC 0%, #B8E3EE 65%, #8EC6D6 100%)',
+  },
+  night: {
+    src: nightRoomImg,
+    alt: 'Cozy starry twilight storybook bedroom',
+    fallbackGradient:
+      'radial-gradient(circle at 50% 30%, #3E4678 0%, #272D54 65%, #1A1F3C 100%)',
+  },
+};
+
+function loadSavedState(): PetSaveState {
+  if (typeof window === 'undefined') return createInitialSaveState();
+  try {
+    const raw = window.localStorage.getItem(SAVE_STORAGE_KEY);
+    if (!raw) return createInitialSaveState();
+    const parsed = JSON.parse(raw) as Partial<PetSaveState>;
+    const base = createInitialSaveState();
+    const elapsedSec = parsed.lastSavedAt
+      ? Math.min(240, Math.max(0, (Date.now() - parsed.lastSavedAt) / 1000))
+      : 0;
+    const restoredMeters = applyCareDecay(
+      {
+        hunger: parsed.meters?.hunger ?? base.meters.hunger,
+        happiness: parsed.meters?.happiness ?? base.meters.happiness,
+        energy: parsed.meters?.energy ?? base.meters.energy,
+        hygiene: parsed.meters?.hygiene ?? base.meters.hygiene,
+      },
+      elapsedSec,
+      false
+    );
+    return {
+      petName: sanitizePetName(parsed.petName ?? base.petName),
+      meters: restoredMeters,
+      coins:
+        typeof parsed.coins === 'number' && Number.isFinite(parsed.coins)
+          ? Math.max(0, Math.round(parsed.coins))
+          : base.coins,
+      ownedAccessories: Array.isArray(parsed.ownedAccessories)
+        ? parsed.ownedAccessories.filter((x): x is string => typeof x === 'string')
+        : [],
+      equippedAccessories:
+        parsed.equippedAccessories && typeof parsed.equippedAccessories === 'object'
+          ? parsed.equippedAccessories
+          : {},
+      totalInteractions:
+        typeof parsed.totalInteractions === 'number'
+          ? parsed.totalInteractions
+          : 0,
+      lastSavedAt: Date.now(),
+    };
+  } catch {
+    return createInitialSaveState();
+  }
+}
+
+function getPipScreenCenter(): { x: number; y: number } {
+  if (typeof document === 'undefined') return { x: 320, y: 260 };
+  const el = document.querySelector('[data-testid="pip-drop-zone"]');
+  if (el) {
+    const r = el.getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height * 0.45 };
+  }
+  return { x: window.innerWidth / 2, y: window.innerHeight * 0.42 };
+}
+
+// === APP SHELL ===
+export default function App() {
+  const [saveState, setSaveState] = useState<PetSaveState>(() =>
+    loadSavedState()
+  );
+  const [gameState, setGameState] = useState<GameShellState>(() => {
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('autostart') === '1') return 'playing';
+    }
+    return 'title';
+  });
+
+  // 4-Mode Care State
+  const [activeMode, setActiveMode] = useState<ActiveMode>('feed');
+  const [room, setRoom] = useState<RoomScene>('living');
+  const [emotion, setEmotion] = useState<PetEmotion>('happy');
+  const [animationCue, setAnimationCue] = useState<CompanionCue>('wave');
+  const [cueToken, setCueToken] = useState(1);
+
+  // Caption & Hands-Free Voice State
+  const [speechText, setSpeechText] = useState<string>(
+    `Hi! I am ${saveState.petName}! Just talk to me or drag a yummy snack!`
+  );
+  const [isSpeaking, setIsSpeaking] = useState(false);
+  const [muted, setMuted] = useState(false);
+  const [voiceStatus, setVoiceStatus] = useState<VoiceStatus>(() =>
+    getSpeechRecognitionCtor() ? 'listening' : 'unavailable'
+  );
+  const [voiceNotice, setVoiceNotice] = useState<string | null>(() =>
+    getSpeechRecognitionCtor() ? null : 'Tap & Play'
+  );
+
+  // Feed / Play Hover Glow States
+  const [isFoodHovering, setIsFoodHovering] = useState(false);
+  const [isToyHovering, setIsToyHovering] = useState(false);
+  const [isAccessoryHovering, setIsAccessoryHovering] = useState(false);
+
+  // Bath Mode State (Smudges + Foam + Water Toggle + Poppable Wand Bubbles)
+  const [bathSmudges, setBathSmudges] = useState<BathSmudge[]>(() =>
+    createInitialBathSmudges()
+  );
+  const [bathFoamSpots, setBathFoamSpots] = useState<BathFoamSpot[]>([]);
+  const [waterOn, setWaterOn] = useState(false);
+  const [wandBubbles, setWandBubbles] = useState<FloatingWandBubble[]>([]);
+
+  // Tickle Mode Combo Counter (0..4 toward every 5th rainbow celebration)
+  const [tickleProgress, setTickleProgress] = useState(0);
+
+  // Step 2: Enchanted Transparent Guiding Line (Once Per Interaction Segment)
+  const [activeGuide, setActiveGuide] = useState<GuideSegment | null>(null);
+  const [playSubMode, setPlaySubMode] = useState<PlaySubMode>('shapes');
+
+  // Step 3: Randomized Gentle Engagement Nudge ('hungry' | 'bath' | null)
+  const [activeNudge, setActiveNudge] = useState<GentleNudgeKind | null>(null);
+
+  // Reusable Flying "+X Coins" Popups
+  const [flyingCoins, setFlyingCoins] = useState<FlyingCoinPop[]>([]);
+
+  // Modals & Backdrop Fallback
+  const [showRename, setShowRename] = useState(false);
+  const [imageErrorMap, setImageErrorMap] = useState<Record<string, boolean>>(
+    {}
+  );
+
+  // Refs for stable zero-echo voice loop & timers
+  const saveStateRef = useRef(saveState);
+  saveStateRef.current = saveState;
+  const mutedRef = useRef(muted);
+  mutedRef.current = muted;
+  const gameStateRef = useRef(gameState);
+  gameStateRef.current = gameState;
+  const showRenameRef = useRef(showRename);
+  showRenameRef.current = showRename;
+
+  const recognitionRef = useRef<BrowserSpeechRecognition | null>(null);
+  const isPipSpeakingRef = useRef(false);
+  const voiceUnavailableRef = useRef(!getSpeechRecognitionCtor());
+  const pendingTranscriptRef = useRef('');
+  const silenceTimerRef = useRef<number | null>(null);
+  const speechStartDelayRef = useRef<number | null>(null);
+  const speechWatchdogRef = useRef<number | null>(null);
+  const resumeListenTimerRef = useRef<number | null>(null);
+  const cachedVoicesRef = useRef<SpeechSynthesisVoice[]>([]);
+
+  const coinIdRef = useRef(1);
+  const foamIdRef = useRef(1);
+  const wandBubbleIdRef = useRef(1);
+  const lastWandSfxAtRef = useRef(0);
+  const lastFoamTimeRef = useRef(0);
+  const extraScrubCountRef = useRef(0);
+  const bathCelebratedRef = useRef(false);
+  const tickleComboCountRef = useRef(0);
+  const bathSmudgesRef = useRef(bathSmudges);
+  bathSmudgesRef.current = bathSmudges;
+  const bathFoamRef = useRef(bathFoamSpots);
+  bathFoamRef.current = bathFoamSpots;
+
+  // Guide once-per-segment tracker & nudge timers
+  const shownGuidesRef = useRef<Set<GuideSegment>>(new Set());
+  const guideTriggerTimerRef = useRef<number | null>(null);
+  const lastFedAtRef = useRef<number>(Date.now());
+  const lastBathedAtRef = useRef<number>(Date.now());
+  const lastNudgeAtRef = useRef<number>(0);
+  const feedNudgeIntervalRef = useRef<number>(
+    pickRandomNudgeIntervalMs(NUDGE_FEED_MIN_MS, NUDGE_FEED_MAX_MS)
+  );
+  const bathNudgeIntervalRef = useRef<number>(
+    pickRandomNudgeIntervalMs(NUDGE_BATH_MIN_MS, NUDGE_BATH_MAX_MS)
+  );
+  const isDraggingRef = useRef(false);
+  const celebrationUntilRef = useRef(0);
+  const activeNudgeRef = useRef<GentleNudgeKind | null>(activeNudge);
+  activeNudgeRef.current = activeNudge;
+  const playSubModeRef = useRef<PlaySubMode>(playSubMode);
+  playSubModeRef.current = playSubMode;
+
+  // Sync game state machine to body dataset
+  useEffect(() => {
+    document.body.dataset.state = gameState;
+  }, [gameState]);
+
+  // Persist save state cleanly in localStorage
+  useEffect(() => {
+    try {
+      const payload: PetSaveState = {
+        ...saveState,
+        lastSavedAt: Date.now(),
+      };
+      window.localStorage.setItem(SAVE_STORAGE_KEY, JSON.stringify(payload));
+    } catch {
+      // Ignore storage quota issues gracefully
+    }
+  }, [saveState]);
+
+  // Preload browser SpeechSynthesis voices cleanly
+  useEffect(() => {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    const loadVoices = () => {
+      try {
+        cachedVoicesRef.current = window.speechSynthesis.getVoices();
+      } catch {
+        cachedVoicesRef.current = [];
+      }
+    };
+    loadVoices();
+    window.speechSynthesis.onvoiceschanged = loadVoices;
+    return () => {
+      window.speechSynthesis.onvoiceschanged = null;
+    };
+  }, []);
+
+  // Gentle natural care decay while playing
+  useEffect(() => {
+    if (gameState !== 'playing') return;
+    const interval = window.setInterval(() => {
+      setSaveState((prev) => ({
+        ...prev,
+        meters: applyCareDecay(prev.meters, 2, false),
+      }));
+    }, 3000);
+    return () => clearInterval(interval);
+  }, [gameState]);
+
+  const triggerCue = useCallback(
+    (nextCue: CompanionCue, nextEmotion?: PetEmotion) => {
+      setAnimationCue(nextCue);
+      if (nextEmotion) setEmotion(nextEmotion);
+      setCueToken((c) => c + 1);
+    },
+    []
+  );
+
+  // === STEP 2: ENCHANTED GUIDING LINE (ONCE PER SEGMENT) ===
+  const dismissGuide = useCallback(() => {
+    if (guideTriggerTimerRef.current !== null) {
+      window.clearTimeout(guideTriggerTimerRef.current);
+      guideTriggerTimerRef.current = null;
+    }
+    setActiveGuide(null);
+  }, []);
+
+  const showGuideOnce = useCallback((segment: GuideSegment, delayMs = 70) => {
+    if (shownGuidesRef.current.has(segment)) return;
+    if (guideTriggerTimerRef.current !== null) {
+      window.clearTimeout(guideTriggerTimerRef.current);
+      guideTriggerTimerRef.current = null;
+    }
+    guideTriggerTimerRef.current = window.setTimeout(() => {
+      guideTriggerTimerRef.current = null;
+      if (shownGuidesRef.current.has(segment)) return;
+      if (gameStateRef.current !== 'playing') return;
+      shownGuidesRef.current.add(segment);
+      setActiveGuide(segment);
+    }, delayMs);
+  }, []);
+
+  // Show the initial Feed guide once when entering active play
+  useEffect(() => {
+    if (gameState === 'playing') {
+      showGuideOnce('feed', 180);
+    } else {
+      dismissGuide();
+    }
+  }, [gameState, showGuideOnce, dismissGuide]);
+
+  // === REUSABLE FLYING "+X COINS" POP ANIMATION ===
+  const awardCoins = useCallback(
+    (amount: number, originX?: number, originY?: number) => {
+      if (amount <= 0) return;
+      soundFx.playCoin();
+
+      setSaveState((prev) => ({
+        ...prev,
+        coins: prev.coins + amount,
+        totalInteractions: prev.totalInteractions + 1,
+      }));
+
+      const fallback = getPipScreenCenter();
+      const startX =
+        typeof originX === 'number' && Number.isFinite(originX)
+          ? originX
+          : fallback.x;
+      const startY =
+        typeof originY === 'number' && Number.isFinite(originY)
+          ? originY
+          : fallback.y;
+
+      let targetX = typeof window !== 'undefined' ? window.innerWidth - 110 : 300;
+      let targetY = 34;
+      if (typeof document !== 'undefined') {
+        const counterEl = document.querySelector('[data-testid="coin-counter"]');
+        if (counterEl) {
+          const rect = counterEl.getBoundingClientRect();
+          targetX = rect.left + rect.width / 2;
+          targetY = rect.top + rect.height / 2;
+        }
+      }
+
+      const id = coinIdRef.current++;
+      const pop: FlyingCoinPop = {
+        id,
+        amount,
+        x: startX,
+        y: startY,
+        dx: targetX - startX,
+        dy: targetY - startY,
+      };
+
+      setFlyingCoins((prev) => [...prev.slice(-8), pop]);
+      window.setTimeout(() => {
+        setFlyingCoins((prev) => prev.filter((item) => item.id !== id));
+      }, 950);
+    },
+    []
+  );
+
+  // === STEP 1: HANDS-FREE AUTOMATIC VOICE LOOP (ZERO SELF-ECHO, ZERO API KEY) ===
+  const clearVoiceTimers = useCallback(() => {
+    if (silenceTimerRef.current !== null) {
+      window.clearTimeout(silenceTimerRef.current);
+      silenceTimerRef.current = null;
+    }
+    if (speechStartDelayRef.current !== null) {
+      window.clearTimeout(speechStartDelayRef.current);
+      speechStartDelayRef.current = null;
+    }
+    if (speechWatchdogRef.current !== null) {
+      window.clearTimeout(speechWatchdogRef.current);
+      speechWatchdogRef.current = null;
+    }
+    if (resumeListenTimerRef.current !== null) {
+      window.clearTimeout(resumeListenTimerRef.current);
+      resumeListenTimerRef.current = null;
+    }
+  }, []);
+
+  const pauseListeningImmediately = useCallback(() => {
+    if (silenceTimerRef.current !== null) {
+      window.clearTimeout(silenceTimerRef.current);
+      silenceTimerRef.current = null;
+    }
+    if (resumeListenTimerRef.current !== null) {
+      window.clearTimeout(resumeListenTimerRef.current);
+      resumeListenTimerRef.current = null;
+    }
+    pendingTranscriptRef.current = '';
+
+    const activeRec = recognitionRef.current;
+    if (activeRec) {
+      recognitionRef.current = null;
+      activeRec.onresult = null;
+      activeRec.onerror = null;
+      activeRec.onend = null;
+      activeRec.onstart = null;
+      try {
+        activeRec.abort();
+      } catch {
+        try {
+          activeRec.stop();
+        } catch {
+          // Already stopped
+        }
+      }
+    }
+  }, []);
+
+  const startHandsFreeListeningRef = useRef<() => void>(() => {});
+
+  const scheduleResumeListening = useCallback((delayMs: number) => {
+    if (resumeListenTimerRef.current !== null) {
+      window.clearTimeout(resumeListenTimerRef.current);
+    }
+    resumeListenTimerRef.current = window.setTimeout(() => {
+      resumeListenTimerRef.current = null;
+      startHandsFreeListeningRef.current();
+    }, delayMs);
+  }, []);
+
+  const speakPipLine = useCallback(
+    (text: string) => {
+      const cleaned = text.trim();
+      if (!cleaned) return;
+
+      // Always pause/stop SpeechRecognition BEFORE Pip speaks (zero self-echo!)
+      pauseListeningImmediately();
+
+      if (speechStartDelayRef.current !== null) {
+        window.clearTimeout(speechStartDelayRef.current);
+        speechStartDelayRef.current = null;
+      }
+      if (speechWatchdogRef.current !== null) {
+        window.clearTimeout(speechWatchdogRef.current);
+        speechWatchdogRef.current = null;
+      }
+
+      setSpeechText(cleaned);
+
+      if (
+        mutedRef.current ||
+        typeof window === 'undefined' ||
+        !('speechSynthesis' in window)
+      ) {
+        isPipSpeakingRef.current = false;
+        setIsSpeaking(false);
+        if (mutedRef.current) {
+          setVoiceStatus('muted');
+        } else if (!voiceUnavailableRef.current && gameStateRef.current === 'playing') {
+          scheduleResumeListening(RESUME_LISTENING_COOLDOWN_MS);
+        }
+        return;
+      }
+
+      isPipSpeakingRef.current = true;
+      setIsSpeaking(true);
+      setVoiceStatus('talking');
+
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // Ignore browser cancel errors
+      }
+
+      let finished = false;
+      const finishSpeaking = () => {
+        if (finished) return;
+        finished = true;
+        if (speechWatchdogRef.current !== null) {
+          window.clearTimeout(speechWatchdogRef.current);
+          speechWatchdogRef.current = null;
+        }
+        isPipSpeakingRef.current = false;
+        setIsSpeaking(false);
+
+        if (mutedRef.current) {
+          setVoiceStatus('muted');
+          return;
+        }
+        if (voiceUnavailableRef.current) {
+          setVoiceStatus('unavailable');
+          return;
+        }
+        if (gameStateRef.current === 'playing' && !showRenameRef.current) {
+          scheduleResumeListening(RESUME_LISTENING_COOLDOWN_MS);
+        }
+      };
+
+      // Mandatory 20ms post-cancel delay so Chrome never drops utterances
+      speechStartDelayRef.current = window.setTimeout(() => {
+        speechStartDelayRef.current = null;
+        if (mutedRef.current || gameStateRef.current !== 'playing') {
+          finishSpeaking();
+          return;
+        }
+
+        try {
+          const utterance = new SpeechSynthesisUtterance(cleaned);
+          const availableVoices =
+            cachedVoicesRef.current.length > 0
+              ? cachedVoicesRef.current
+              : window.speechSynthesis.getVoices();
+          const bestVoice = selectBestWarmEnglishVoice(availableVoices);
+          if (bestVoice) {
+            utterance.voice = bestVoice;
+            utterance.lang = bestVoice.lang;
+          } else {
+            utterance.lang = 'en-US';
+          }
+          // Whimsical, musical toddler-friendly cadence (pitch 1.18-1.26, rate 0.93-0.98)
+          utterance.pitch = 1.22;
+          utterance.rate = 0.95;
+          utterance.onend = finishSpeaking;
+          utterance.onerror = finishSpeaking;
+
+          window.speechSynthesis.speak(utterance);
+          speechWatchdogRef.current = window.setTimeout(
+            finishSpeaking,
+            estimateSpeechWatchdogMs(cleaned)
+          );
+        } catch {
+          finishSpeaking();
+        }
+      }, SPEECH_POST_CANCEL_DELAY_MS);
+    },
+    [pauseListeningImmediately, scheduleResumeListening]
+  );
+
+  const handleSettledUserSpeech = useCallback(
+    (spokenText: string) => {
+      const cleaned = spokenText.trim();
+      if (!cleaned || isPipSpeakingRef.current) return;
+
+      // Immediately stop listening before generating and speaking reply
+      pauseListeningImmediately();
+
+      const reply = generateLocalReply(
+        cleaned,
+        saveStateRef.current.petName,
+        saveStateRef.current.meters
+      );
+      triggerCue(reply.cue, reply.emotion);
+
+      setSaveState((prev) => ({
+        ...prev,
+        meters: {
+          ...prev.meters,
+          happiness: Math.min(100, prev.meters.happiness + 4),
+        },
+      }));
+
+      const center = getPipScreenCenter();
+      awardCoins(2, center.x, center.y - 30);
+      speakPipLine(reply.text);
+    },
+    [pauseListeningImmediately, triggerCue, awardCoins, speakPipLine]
+  );
+
+  const startHandsFreeListening = useCallback(() => {
+    if (
+      gameStateRef.current !== 'playing' ||
+      mutedRef.current ||
+      showRenameRef.current ||
+      isPipSpeakingRef.current
+    ) {
+      return;
+    }
+
+    const Ctor = getSpeechRecognitionCtor();
+    if (!Ctor || voiceUnavailableRef.current) {
+      voiceUnavailableRef.current = true;
+      setVoiceStatus('unavailable');
+      setVoiceNotice('Tap & Play');
+      return;
+    }
+
+    if (recognitionRef.current) return;
+
+    try {
+      const recognition = new Ctor();
+      recognition.continuous = true;
+      recognition.interimResults = true;
+      recognition.lang = 'en-US';
+
+      recognition.onstart = () => {
+        if (!isPipSpeakingRef.current) {
+          setVoiceStatus('listening');
+          setVoiceNotice(null);
+        }
+      };
+
+      recognition.onresult = (event: BrowserSpeechRecognitionEvent) => {
+        if (isPipSpeakingRef.current) return;
+
+        let combined = '';
+        for (let i = 0; i < event.results.length; i += 1) {
+          const res = event.results[i];
+          if (res && res[0] && res[0].transcript) {
+            combined += `${res[0].transcript} `;
+          }
+        }
+        const trimmed = combined.trim();
+        if (!trimmed) return;
+
+        pendingTranscriptRef.current = trimmed;
+        if (silenceTimerRef.current !== null) {
+          window.clearTimeout(silenceTimerRef.current);
+        }
+        silenceTimerRef.current = window.setTimeout(() => {
+          silenceTimerRef.current = null;
+          const settled = pendingTranscriptRef.current;
+          pendingTranscriptRef.current = '';
+          if (settled) {
+            handleSettledUserSpeech(settled);
+          }
+        }, SILENCE_DEBOUNCE_MS);
+      };
+
+      recognition.onerror = (event: BrowserSpeechRecognitionErrorEvent) => {
+        const err = event?.error || '';
+        if (
+          err === 'not-allowed' ||
+          err === 'service-not-allowed' ||
+          err === 'audio-capture'
+        ) {
+          voiceUnavailableRef.current = true;
+          pauseListeningImmediately();
+          setVoiceStatus('unavailable');
+          setVoiceNotice('Mic Off');
+        }
+      };
+
+      recognition.onend = () => {
+        if (recognitionRef.current === recognition) {
+          recognitionRef.current = null;
+        }
+        if (
+          !isPipSpeakingRef.current &&
+          !voiceUnavailableRef.current &&
+          !mutedRef.current &&
+          gameStateRef.current === 'playing' &&
+          !showRenameRef.current
+        ) {
+          scheduleResumeListening(260);
+        }
+      };
+
+      recognitionRef.current = recognition;
+      recognition.start();
+      setVoiceStatus('listening');
+    } catch {
+      recognitionRef.current = null;
+      voiceUnavailableRef.current = true;
+      setVoiceStatus('unavailable');
+      setVoiceNotice('Tap & Play');
+    }
+  }, [
+    handleSettledUserSpeech,
+    pauseListeningImmediately,
+    scheduleResumeListening,
+  ]);
+
+  startHandsFreeListeningRef.current = startHandsFreeListening;
+
+  const stopAllVoiceAndAudio = useCallback(() => {
+    clearVoiceTimers();
+    pauseListeningImmediately();
+    soundFx.stopWaterLoop();
+    isPipSpeakingRef.current = false;
+    setIsSpeaking(false);
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // Ignore
+      }
+    }
+  }, [clearVoiceTimers, pauseListeningImmediately]);
+
+  // Keep hands-free listening synced with playing/muted/rename state
+  useEffect(() => {
+    if (gameState === 'playing' && !muted && !showRename) {
+      if (!isPipSpeakingRef.current && !voiceUnavailableRef.current) {
+        startHandsFreeListening();
+      }
+    } else {
+      pauseListeningImmediately();
+      if (muted) {
+        setVoiceStatus('muted');
+      }
+    }
+  }, [
+    gameState,
+    muted,
+    showRename,
+    startHandsFreeListening,
+    pauseListeningImmediately,
+  ]);
+
+  // Clean up on unmount
+  useEffect(() => {
+    return () => {
+      if (guideTriggerTimerRef.current !== null) {
+        window.clearTimeout(guideTriggerTimerRef.current);
+      }
+      stopAllVoiceAndAudio();
+    };
+  }, [stopAllVoiceAndAudio]);
+
+  // === STEP 3: RANDOMIZED GENTLE ENGAGEMENT NUDGES (HUNGRY / BATH WHEN IDLE) ===
+  useEffect(() => {
+    if (gameState !== 'playing') return;
+
+    const timer = window.setInterval(() => {
+      if (activeNudgeRef.current) return;
+      const now = Date.now();
+      const isIdle =
+        !isDraggingRef.current &&
+        !isPipSpeakingRef.current &&
+        now >= celebrationUntilRef.current &&
+        !showRenameRef.current;
+
+      const nextNudge = evaluateGentleNudge({
+        now,
+        lastFedAt: lastFedAtRef.current,
+        lastBathedAt: lastBathedAtRef.current,
+        lastNudgeAt: lastNudgeAtRef.current,
+        feedIntervalMs: feedNudgeIntervalRef.current,
+        bathIntervalMs: bathNudgeIntervalRef.current,
+        isIdle,
+        activeNudge: activeNudgeRef.current,
+      });
+
+      if (!nextNudge) return;
+
+      lastNudgeAtRef.current = now;
+      setActiveNudge(nextNudge);
+
+      if (nextNudge === 'hungry') {
+        feedNudgeIntervalRef.current = pickRandomNudgeIntervalMs(
+          NUDGE_FEED_MIN_MS,
+          NUDGE_FEED_MAX_MS
+        );
+        soundFx.playTummyRumble();
+        triggerCue('eat', 'hungry');
+        speakPipLine(getGentleNudgeLine('hungry'));
+      } else {
+        bathNudgeIntervalRef.current = pickRandomNudgeIntervalMs(
+          NUDGE_BATH_MIN_MS,
+          NUDGE_BATH_MAX_MS
+        );
+        soundFx.playDustPuff();
+        triggerCue('dust_puff', 'silly');
+        speakPipLine(getGentleNudgeLine('bath'));
+      }
+    }, 3000);
+
+    return () => window.clearInterval(timer);
+  }, [gameState, triggerCue, speakPipLine]);
+
+  // === START GAME (ONE CLEAN PLAY TAP UNLOCKS AUDIO + HANDS-FREE MIC) ===
+  const handleStartGame = useCallback(() => {
+    soundFx.unlock();
+    soundFx.playCelebrate();
+    voiceUnavailableRef.current = !getSpeechRecognitionCtor();
+    const now = Date.now();
+    lastFedAtRef.current = now;
+    lastBathedAtRef.current = now;
+    lastNudgeAtRef.current = 0;
+    setActiveNudge(null);
+    setGameState('playing');
+    triggerCue('jump_happy', 'excited');
+    setSpeechText(
+      `Boop-a-doop! I am ${saveStateRef.current.petName}! Talk to me or drag a yummy snack!`
+    );
+
+    if (!mutedRef.current && !voiceUnavailableRef.current) {
+      window.setTimeout(() => {
+        startHandsFreeListeningRef.current();
+      }, 80);
+    }
+
+    if (
+      typeof document !== 'undefined' &&
+      !document.fullscreenElement &&
+      document.documentElement.requestFullscreen
+    ) {
+      document.documentElement.requestFullscreen().catch(() => {});
+    }
+  }, [triggerCue]);
+
+  // Global keyboard shortcuts (Enter/Space on Title, P/Esc Pause, M Mute)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const isTyping =
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.isContentEditable);
+
+      if (gameState === 'title') {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          handleStartGame();
+        }
+        return;
+      }
+
+      if (isTyping) return;
+
+      if (e.key === 'Escape' || e.key.toLowerCase() === 'p') {
+        if (showRename) {
+          setShowRename(false);
+          return;
+        }
+        setGameState((prev) => (prev === 'playing' ? 'paused' : 'playing'));
+      } else if (e.key.toLowerCase() === 'm') {
+        setMuted((prev) => {
+          const next = !prev;
+          soundFx.setMuted(next);
+          if (next) {
+            stopAllVoiceAndAudio();
+            setWaterOn(false);
+            setVoiceStatus('muted');
+          }
+          return next;
+        });
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [gameState, handleStartGame, showRename, stopAllVoiceAndAudio]);
+
+  // === STEP 2: 4-MODE SWITCHING ===
+  const handleSelectMode = useCallback(
+    (mode: ActiveMode) => {
+      soundFx.unlock();
+      soundFx.playSoftClick();
+      dismissGuide();
+      setActiveMode(mode);
+      setIsFoodHovering(false);
+      setIsToyHovering(false);
+      setIsAccessoryHovering(false);
+
+      // Clear active gentle nudge immediately once toddler starts that activity
+      if (mode === 'feed' && activeNudgeRef.current === 'hungry') {
+        setActiveNudge(null);
+      } else if (mode === 'bath' && activeNudgeRef.current === 'bath') {
+        setActiveNudge(null);
+      }
+
+      if (mode === 'bath') {
+        setRoom('bath');
+        const remaining = bathSmudgesRef.current.filter((s) => !s.cleaned).length;
+        if (remaining === 0 && bathFoamRef.current.length === 0) {
+          setBathSmudges(createInitialBathSmudges());
+          bathCelebratedRef.current = false;
+          showGuideOnce('bath_scrub', 90);
+        } else if (remaining > 0) {
+          showGuideOnce('bath_scrub', 90);
+        } else {
+          showGuideOnce('bath_rinse', 90);
+        }
+        setSpeechText('Splishy-splashy bubble time! Scrub with the sponge or wave the bubble wand!');
+        triggerCue('wash', 'excited');
+      } else {
+        setWaterOn(false);
+        setWandBubbles([]);
+        soundFx.stopWaterLoop();
+        setRoom('living');
+
+        if (mode === 'feed') {
+          setSpeechText('Yum-yum-yummy! Drag a tasty snack or rainbow ice cream to my mouth!');
+          triggerCue('wave', 'happy');
+          showGuideOnce('feed', 90);
+        } else if (mode === 'tickle') {
+          setSpeechText('Hee-hee! Tap my belly, ears, nose, paws, or head for wiggle-jiggles!');
+          triggerCue('giggle', 'silly');
+          showGuideOnce('tickle', 90);
+        } else if (mode === 'play') {
+          setSpeechText('Playtime party! Match shapes, toss toys, dress up, or dance!');
+          triggerCue('play', 'excited');
+          const sub = playSubModeRef.current;
+          if (sub === 'shapes') showGuideOnce('play_shapes', 90);
+          else if (sub === 'toys') showGuideOnce('play_toys', 90);
+          else if (sub === 'dressup') showGuideOnce('play_dressup', 90);
+        }
+      }
+    },
+    [triggerCue, dismissGuide, showGuideOnce]
+  );
+
+  const handlePlayTabChange = useCallback(
+    (tab: PlaySubMode) => {
+      setPlaySubMode(tab);
+      dismissGuide();
+      if (tab === 'shapes') showGuideOnce('play_shapes', 90);
+      else if (tab === 'toys') showGuideOnce('play_toys', 90);
+      else if (tab === 'dressup') showGuideOnce('play_dressup', 90);
+      else if (tab === 'dance') {
+        setSpeechText('Boogie time! Tap a musical star pad to make me twirl, hop, or toot!');
+        triggerCue('dance_hop', 'excited');
+      }
+    },
+    [dismissGuide, showGuideOnce, triggerCue]
+  );
+
+  // === STEP 3: FEED MODE (DRAG-AND-DROP + RAINBOW ICE CREAM SHIVER) ===
+  const handleFeedDrop = useCallback(
+    (snack: SnackItem, x: number, y: number) => {
+      dismissGuide();
+      setIsFoodHovering(false);
+      lastFedAtRef.current = Date.now();
+      if (activeNudgeRef.current === 'hungry') {
+        setActiveNudge(null);
+      }
+
+      const isIceCream = snack.id === 'rainbow_ice_cream';
+      if (isIceCream) {
+        soundFx.playChillyShiver();
+        celebrationUntilRef.current = Date.now() + 2100;
+      } else {
+        soundFx.playCrunch();
+      }
+
+      setSaveState((prev) => ({
+        ...prev,
+        meters: {
+          ...prev.meters,
+          hunger: Math.min(100, prev.meters.hunger + snack.hungerBoost),
+          happiness: Math.min(100, prev.meters.happiness + snack.happinessBoost),
+        },
+      }));
+
+      triggerCue(isIceCream ? 'chilly_shiver' : 'eat', isIceCream ? 'excited' : 'happy');
+      awardCoins(10, x, y);
+      speakPipLine(getFeedReaction(snack.name));
+    },
+    [dismissGuide, triggerCue, awardCoins, speakPipLine]
+  );
+
+  // === STEP 4: BATH MODE (SPONGE SCRUB + WATER ON/OFF + BUBBLE WAND + DUCK) ===
+  const handleSpongeScrub = useCallback(
+    (svgX: number, svgY: number, clientX: number, clientY: number) => {
+      dismissGuide();
+      lastBathedAtRef.current = Date.now();
+      if (activeNudgeRef.current === 'bath') {
+        setActiveNudge(null);
+      }
+
+      const now = performance.now();
+      let cleanedAny = false;
+      let nextRemaining = 0;
+
+      const updatedSmudges = bathSmudgesRef.current.map((smudge) => {
+        if (smudge.cleaned) return smudge;
+        const dist = Math.hypot(smudge.x - svgX, smudge.y - svgY);
+        if (dist <= smudge.r + 52) {
+          cleanedAny = true;
+          return { ...smudge, cleaned: true };
+        }
+        nextRemaining += 1;
+        return smudge;
+      });
+
+      if (cleanedAny) {
+        bathCelebratedRef.current = false;
+        setBathSmudges(updatedSmudges);
+        soundFx.playPop(1.22);
+        triggerCue('wash', 'silly');
+
+        const newFoam: BathFoamSpot = {
+          id: `foam-${foamIdRef.current++}`,
+          x: Math.max(125, Math.min(275, svgX)),
+          y: Math.max(150, Math.min(335, svgY)),
+          r: 18 + (foamIdRef.current % 7),
+        };
+        setBathFoamSpots((prev) => [...prev.slice(-11), newFoam]);
+
+        setSaveState((prev) => ({
+          ...prev,
+          meters: {
+            ...prev.meters,
+            hygiene: Math.min(100, prev.meters.hygiene + 12),
+            happiness: Math.min(100, prev.meters.happiness + 4),
+          },
+        }));
+
+        awardCoins(2, clientX, clientY);
+        if (nextRemaining === 0) {
+          setSpeechText('All soapy-fluffy! Tap Water On for a sparkly rinse!');
+          showGuideOnce('bath_rinse', 120);
+        } else {
+          setSpeechText('Hee-hee! Tickly scrubby soap bubbles!');
+        }
+        return;
+      }
+
+      // Extra fluffy foam puffs when scrubbing Pip even between/after smudges
+      if (now - lastFoamTimeRef.current > 240) {
+        lastFoamTimeRef.current = now;
+        extraScrubCountRef.current += 1;
+        bathCelebratedRef.current = false;
+
+        soundFx.playPop(1.06);
+        triggerCue('wash', 'happy');
+
+        const newFoam: BathFoamSpot = {
+          id: `foam-${foamIdRef.current++}`,
+          x: Math.max(125, Math.min(275, svgX)),
+          y: Math.max(150, Math.min(335, svgY)),
+          r: 16 + (foamIdRef.current % 8),
+        };
+        setBathFoamSpots((prev) => [...prev.slice(-11), newFoam]);
+
+        if (extraScrubCountRef.current % 3 === 0) {
+          awardCoins(2, clientX, clientY);
+        }
+      }
+    },
+    [dismissGuide, showGuideOnce, triggerCue, awardCoins]
+  );
+
+  const handleToggleWater = useCallback(() => {
+    soundFx.unlock();
+    dismissGuide();
+    lastBathedAtRef.current = Date.now();
+    if (activeNudgeRef.current === 'bath') {
+      setActiveNudge(null);
+    }
+    setWaterOn((prev) => {
+      const next = !prev;
+      if (next) {
+        soundFx.startWaterLoop();
+        setSpeechText('Splishy-splashy! Sparkling water rinsing away the bubbles!');
+        triggerCue('wash', 'excited');
+      } else {
+        soundFx.stopWaterLoop();
+        soundFx.playSoftClick();
+      }
+      return next;
+    });
+  }, [dismissGuide, triggerCue]);
+
+  // Rinse foam puffs continuously while Water is ON, then trigger clean celebration!
+  useEffect(() => {
+    if (activeMode !== 'bath' || !waterOn) return;
+
+    const timer = window.setInterval(() => {
+      const currentFoam = bathFoamRef.current;
+      const uncleanedCount = bathSmudgesRef.current.filter(
+        (s) => !s.cleaned
+      ).length;
+
+      if (currentFoam.length > 0) {
+        setBathFoamSpots((prev) => prev.slice(1));
+        soundFx.playSparkleChime();
+        setSaveState((prev) => ({
+          ...prev,
+          meters: {
+            ...prev.meters,
+            hygiene: Math.min(100, prev.meters.hygiene + 5),
+          },
+        }));
+        return;
+      }
+
+      if (uncleanedCount === 0 && !bathCelebratedRef.current) {
+        bathCelebratedRef.current = true;
+        lastBathedAtRef.current = Date.now();
+        celebrationUntilRef.current = Date.now() + 2600;
+        setWaterOn(false);
+        soundFx.stopWaterLoop();
+        soundFx.playCelebrate();
+
+        setSaveState((prev) => ({
+          ...prev,
+          meters: {
+            ...prev.meters,
+            hygiene: 100,
+            happiness: Math.min(100, prev.meters.happiness + 15),
+          },
+        }));
+
+        triggerCue('rainbow_celebrate', 'excited');
+        const center = getPipScreenCenter();
+        awardCoins(15, center.x, center.y - 20);
+        speakPipLine('Squeaky-clean and sparkly-bright! Yay!');
+      }
+    }, 280);
+
+    return () => window.clearInterval(timer);
+  }, [activeMode, waterOn, triggerCue, awardCoins, speakPipLine]);
+
+  const handleWandBubbleTrail = useCallback((clientX: number, clientY: number) => {
+    const now = performance.now();
+    if (now - lastWandSfxAtRef.current > 320) {
+      lastWandSfxAtRef.current = now;
+      soundFx.playWandShimmer();
+    }
+
+    lastBathedAtRef.current = Date.now();
+    if (activeNudgeRef.current === 'bath') {
+      setActiveNudge(null);
+    }
+
+    const id = wandBubbleIdRef.current++;
+    const vw = typeof window !== 'undefined' ? window.innerWidth : 800;
+    const vh = typeof window !== 'undefined' ? window.innerHeight : 700;
+    const jitterX = ((id * 29) % 44) - 22;
+    const jitterY = ((id * 19) % 30) - 15;
+    const bx = Math.max(44, Math.min(vw - 44, clientX + jitterX));
+    const by = Math.max(96, Math.min(vh - 200, clientY + jitterY));
+    const size = 56 + (id % 3) * 8;
+    const hue = (id * 65) % 360;
+
+    setWandBubbles((prev) => [...prev.slice(-11), { id, x: bx, y: by, size, hue }]);
+    window.setTimeout(() => {
+      setWandBubbles((prev) => prev.filter((b) => b.id !== id));
+    }, 5600);
+  }, []);
+
+  const handlePopWandBubble = useCallback(
+    (bubble: FloatingWandBubble, e: React.MouseEvent<HTMLButtonElement>) => {
+      e.stopPropagation();
+      soundFx.unlock();
+      soundFx.playPop(1.32);
+      setWandBubbles((prev) => prev.filter((b) => b.id !== bubble.id));
+      triggerCue('wash', 'excited');
+      setSaveState((prev) => ({
+        ...prev,
+        meters: {
+          ...prev.meters,
+          happiness: Math.min(100, prev.meters.happiness + 3),
+        },
+      }));
+      const cx = e.clientX > 0 ? e.clientX : bubble.x;
+      const cy = e.clientY > 0 ? e.clientY : bubble.y;
+      awardCoins(2, cx, cy);
+      setSpeechText('Pop-pop-pop! Rainbow magic bubbles!');
+    },
+    [triggerCue, awardCoins]
+  );
+
+  const handleDuckSplash = useCallback(
+    (x: number, y: number) => {
+      soundFx.playSqueak();
+      triggerCue('wash', 'excited');
+      setSaveState((prev) => ({
+        ...prev,
+        meters: {
+          ...prev.meters,
+          happiness: Math.min(100, prev.meters.happiness + 6),
+        },
+      }));
+      awardCoins(3, x, y);
+      setSpeechText('Quack-squeak! Splashy-dashy rubber duck bubbles!');
+    },
+    [triggerCue, awardCoins]
+  );
+
+  // === STEP 5: TICKLE MODE (5 FUNNY SPOTS + EVERY 5TH RAINBOW COMBO) ===
+  const handleTickleSpot = useCallback(
+    (spot: TickleSpotId, clientX: number, clientY: number) => {
+      soundFx.unlock();
+      dismissGuide();
+      const reaction = getTickleReaction(spot);
+
+      if (spot === 'belly') soundFx.playGiggle();
+      else if (spot === 'ears') soundFx.playSparkleChime();
+      else if (spot === 'nose') soundFx.playSneeze();
+      else if (spot === 'paws') soundFx.playBoing();
+      else soundFx.playPurr();
+
+      setSaveState((prev) => ({
+        ...prev,
+        meters: {
+          ...prev.meters,
+          happiness: Math.min(100, prev.meters.happiness + 8),
+        },
+      }));
+
+      awardCoins(reaction.coins, clientX, clientY);
+
+      const nextCount = tickleProgress + 1;
+      if (nextCount >= 5) {
+        setTickleProgress(0);
+        const comboIdx = tickleComboCountRef.current;
+        tickleComboCountRef.current += 1;
+        celebrationUntilRef.current = Date.now() + 2600;
+
+        soundFx.playCelebrate();
+        triggerCue('rainbow_celebrate', 'excited');
+        awardCoins(10, clientX, Math.max(96, clientY - 40));
+        speakPipLine(getTickleComboLine(comboIdx));
+      } else {
+        setTickleProgress(nextCount);
+        triggerCue(reaction.cue, reaction.emotion);
+        speakPipLine(reaction.spoken);
+      }
+    },
+    [tickleProgress, dismissGuide, awardCoins, triggerCue, speakPipLine]
+  );
+
+  // === STEP 6: PLAY MODE (SHAPE MATCH + SILLY TOYS + DRESS-UP + DANCE PARTY) ===
+  const handleShapeMatch = useCallback(
+    (shapeLabel: string, completedSet: boolean, x: number, y: number) => {
+      dismissGuide();
+      awardCoins(5, x, y);
+      setSaveState((prev) => ({
+        ...prev,
+        meters: {
+          ...prev.meters,
+          happiness: Math.min(100, prev.meters.happiness + 7),
+        },
+      }));
+
+      if (completedSet) {
+        celebrationUntilRef.current = Date.now() + 2500;
+        soundFx.playCelebrate();
+        triggerCue('rainbow_celebrate', 'excited');
+        awardCoins(15, x, Math.max(96, y - 44));
+        speakPipLine('Hip-hip-hooray! You matched every sparkly shape!');
+      } else {
+        soundFx.playSparkleChime();
+        triggerCue('jump_happy', 'excited');
+        setSpeechText(`Sparkle-pop! Yay for the ${shapeLabel}!`);
+      }
+    },
+    [dismissGuide, awardCoins, triggerCue, speakPipLine]
+  );
+
+  const handleToyDrop = useCallback(
+    (toy: SillyToyItem, x: number, y: number) => {
+      dismissGuide();
+      setIsToyHovering(false);
+      if (toy.id === 'soft_plushie') {
+        soundFx.playSqueak();
+      } else {
+        soundFx.playBoing();
+      }
+
+      setSaveState((prev) => ({
+        ...prev,
+        meters: {
+          ...prev.meters,
+          happiness: Math.min(100, prev.meters.happiness + 10),
+        },
+      }));
+
+      triggerCue('toy_flip', 'excited');
+      awardCoins(8, x, y);
+      speakPipLine(`Boing-a-boing! Catch the ${toy.name.toLowerCase()}!`);
+    },
+    [dismissGuide, triggerCue, awardCoins, speakPipLine]
+  );
+
+  const handleAccessoryDrop = useCallback(
+    (item: DressUpDragItem, x: number, y: number) => {
+      dismissGuide();
+      setIsAccessoryHovering(false);
+      soundFx.playSparkleChime();
+
+      setSaveState((prev) => ({
+        ...prev,
+        ownedAccessories: prev.ownedAccessories.includes(item.id)
+          ? prev.ownedAccessories
+          : [...prev.ownedAccessories, item.id],
+        equippedAccessories: {
+          ...prev.equippedAccessories,
+          [item.slot]: item.id,
+        },
+        meters: {
+          ...prev.meters,
+          happiness: Math.min(100, prev.meters.happiness + 10),
+        },
+      }));
+
+      triggerCue('jump_happy', 'excited');
+      awardCoins(10, x, y);
+      speakPipLine(getDressUpReaction(item.name));
+    },
+    [dismissGuide, triggerCue, awardCoins, speakPipLine]
+  );
+
+  const handleDancePad = useCallback(
+    (pad: DancePadId, x: number, y: number) => {
+      soundFx.unlock();
+      dismissGuide();
+      soundFx.playDancePad(pad);
+      const reaction = getDancePartyReaction(pad);
+      celebrationUntilRef.current = Date.now() + 2000;
+
+      setSaveState((prev) => ({
+        ...prev,
+        meters: {
+          ...prev.meters,
+          happiness: Math.min(100, prev.meters.happiness + 8),
+        },
+      }));
+
+      triggerCue(reaction.cue, reaction.emotion);
+      awardCoins(5, x, y);
+      speakPipLine(reaction.spoken);
+    },
+    [dismissGuide, triggerCue, awardCoins, speakPipLine]
+  );
+
+  // === PARENT EXIT / RESET ===
+  const handleParentExitHold = () => {
+    stopAllVoiceAndAudio();
+    setWaterOn(false);
+    setWandBubbles([]);
+    soundFx.playSoftClick();
+    if (typeof document !== 'undefined' && document.fullscreenElement) {
+      document.exitFullscreen?.().catch(() => {});
+    }
+    setGameState('paused');
+  };
+
+  const handleResetGame = () => {
+    stopAllVoiceAndAudio();
+    setWaterOn(false);
+    setWandBubbles([]);
+    const fresh = createInitialSaveState();
+    const now = Date.now();
+    lastFedAtRef.current = now;
+    lastBathedAtRef.current = now;
+    lastNudgeAtRef.current = 0;
+    shownGuidesRef.current.clear();
+    setActiveNudge(null);
+    setSaveState(fresh);
+    setActiveMode('feed');
+    setRoom('living');
+    setBathSmudges(createInitialBathSmudges());
+    setBathFoamSpots([]);
+    bathCelebratedRef.current = false;
+    setTickleProgress(0);
+    setGameState('playing');
+    setSpeechText(`Boop-a-doop! I am ${fresh.petName}! Let us play together!`);
+    triggerCue('wave', 'happy');
+    showGuideOnce('feed', 150);
+  };
+
+  const activeBackdrop = ROOM_BACKDROPS[room];
+  const smudgesRemaining = bathSmudges.filter((s) => !s.cleaned).length;
+
+  return (
+    <main
+      onContextMenu={(e) => {
+        if (gameState === 'playing') e.preventDefault();
+      }}
+      className="relative w-full h-full overflow-hidden select-none"
+    >
+      {/* Illustrated Storybook Room Backdrop with Zero-Broken-Image CSS Fallback */}
+      <div
+        className="absolute inset-0 z-0 transition-opacity duration-500"
+        style={{ background: activeBackdrop.fallbackGradient }}
+      >
+        {!imageErrorMap[room] && (
+          <img
+            src={activeBackdrop.src}
+            alt={activeBackdrop.alt}
+            referrerPolicy="no-referrer"
+            onError={() =>
+              setImageErrorMap((prev) => ({ ...prev, [room]: true }))
+            }
+            className="w-full h-full object-cover object-center"
+          />
+        )}
+        <div
+          className="pointer-events-none absolute inset-0"
+          style={{
+            background:
+              room === 'night'
+                ? 'radial-gradient(circle at 50% 48%, rgba(25,30,60,0.08) 0%, rgba(16,20,44,0.42) 100%)'
+                : 'radial-gradient(circle at 50% 48%, rgba(255,250,238,0) 48%, rgba(58,41,28,0.16) 100%)',
+          }}
+        />
+      </div>
+
+      {/* Interactive Character Stage */}
+      <div
+        className={`relative z-10 w-full h-full flex items-center justify-center transition-transform duration-500 ease-out ${
+          gameState === 'title'
+            ? 'md:translate-x-[18%] translate-y-[14%]'
+            : 'translate-x-0 -translate-y-[4%] sm:-translate-y-[3%]'
+        }`}
+      >
+        <PipCharacterRig
+          petName={saveState.petName}
+          emotion={emotion}
+          animationCue={animationCue}
+          cueToken={cueToken}
+          isSpeaking={isSpeaking}
+          isNapping={false}
+          room={room}
+          activeMode={activeMode}
+          activeNudge={activeNudge}
+          equippedAccessories={saveState.equippedAccessories}
+          interactive={gameState === 'playing'}
+          isFoodHovering={isFoodHovering}
+          isAccessoryHovering={isAccessoryHovering}
+          isToyHovering={isToyHovering}
+          bathSmudges={activeMode === 'bath' ? bathSmudges : []}
+          bathFoamSpots={activeMode === 'bath' ? bathFoamSpots : []}
+          waterOn={activeMode === 'bath' && waterOn}
+          onTickleSpot={handleTickleSpot}
+        />
+      </div>
+
+      {/* POPPABLE IRIDESCENT FLOATING BUBBLES FROM BATH BUBBLE WAND (+2 COINS EACH) */}
+      {gameState === 'playing' && activeMode === 'bath' && wandBubbles.length > 0 && (
+        <div className="fixed inset-0 z-35 pointer-events-none overflow-hidden">
+          {wandBubbles.map((bubble) => (
+            <button
+              key={bubble.id}
+              type="button"
+              data-testid="wand-bubble"
+              aria-label="Pop iridescent bubble"
+              onClick={(e) => handlePopWandBubble(bubble, e)}
+              className="pointer-events-auto fixed rounded-full cursor-pointer animate-wand-bubble active:scale-125 transition-transform"
+              style={{
+                left: `${bubble.x - bubble.size / 2}px`,
+                top: `${bubble.y - bubble.size / 2}px`,
+                width: `${bubble.size}px`,
+                height: `${bubble.size}px`,
+                background: `radial-gradient(circle at 30% 28%, rgba(255,255,255,0.92) 0%, hsla(${bubble.hue}, 90%, 82%, 0.52) 48%, hsla(${(bubble.hue + 110) % 360}, 92%, 75%, 0.56) 100%)`,
+                border: '2.5px solid rgba(255,255,255,0.9)',
+                boxShadow:
+                  'inset 0 -4px 10px rgba(157,125,224,0.35), 0 4px 12px rgba(76,194,224,0.35)',
+              }}
+            >
+              <span
+                aria-hidden="true"
+                className="block w-3 h-2 rounded-full bg-white/90 translate-x-2.5 -translate-y-2.5 -rotate-25"
+              />
+            </button>
+          ))}
+        </div>
+      )}
+
+      {/* STEP 2: ENCHANTED TRANSPARENT GUIDING LINE OVERLAY (ONCE PER SEGMENT) */}
+      {gameState === 'playing' && (
+        <EnchantedGuideLine
+          segment={activeGuide}
+          onAutoFadeComplete={dismissGuide}
+        />
+      )}
+
+      {/* TITLE OVERLAY (One Clean Play Tap to Unlock Audio + Hands-Free Listening) */}
+      {gameState === 'title' && (
+        <TitleOverlay petName={saveState.petName} onStart={handleStartGame} />
+      )}
+
+      {/* ACTIVE GAME HUD, DRAGGABLE MODE TOOLS & 4-BUTTON TODDLER DOCK */}
+      {gameState !== 'title' && (
+        <CareHudAndDock
+          petName={saveState.petName}
+          meters={saveState.meters}
+          coins={saveState.coins}
+          activeMode={activeMode}
+          shimmerMode={
+            activeNudge === 'hungry'
+              ? 'feed'
+              : activeNudge === 'bath'
+                ? 'bath'
+                : null
+          }
+          muted={muted}
+          speechText={speechText}
+          voiceStatus={voiceStatus}
+          voiceNotice={voiceNotice}
+          tickleProgress={tickleProgress}
+          onSelectMode={handleSelectMode}
+          onToggleMute={() => {
+            setMuted((prev) => {
+              const next = !prev;
+              soundFx.setMuted(next);
+              if (next) {
+                stopAllVoiceAndAudio();
+                setWaterOn(false);
+                setVoiceStatus('muted');
+              } else if (!voiceUnavailableRef.current) {
+                setVoiceStatus('listening');
+              } else {
+                setVoiceStatus('unavailable');
+              }
+              return next;
+            });
+          }}
+          onParentExitHoldComplete={handleParentExitHold}
+          onOpenRename={() => setShowRename(true)}
+        >
+          <DraggableCareTools
+            activeMode={activeMode}
+            waterOn={waterOn}
+            smudgesRemaining={smudgesRemaining}
+            foamCount={bathFoamSpots.length}
+            equippedAccessories={saveState.equippedAccessories}
+            onFoodHoverChange={setIsFoodHovering}
+            onFeedDrop={handleFeedDrop}
+            onSpongeScrub={handleSpongeScrub}
+            onToggleWater={handleToggleWater}
+            onWandBubbleTrail={handleWandBubbleTrail}
+            onDuckSplash={handleDuckSplash}
+            onShapeMatch={handleShapeMatch}
+            onToyHoverChange={setIsToyHovering}
+            onToyDrop={handleToyDrop}
+            onAccessoryHoverChange={setIsAccessoryHovering}
+            onAccessoryDrop={handleAccessoryDrop}
+            onDancePad={handleDancePad}
+            onPlayTabChange={handlePlayTabChange}
+            onUserInteract={dismissGuide}
+            onDraggingChange={(dragging) => {
+              isDraggingRef.current = dragging;
+            }}
+          />
+        </CareHudAndDock>
+      )}
+
+      {/* REUSABLE FLYING "+X COINS" REWARD POP LAYER */}
+      <div
+        aria-hidden="true"
+        className="fixed inset-0 z-50 pointer-events-none overflow-hidden"
+      >
+        {flyingCoins.map((coin) => (
+          <div
+            key={coin.id}
+            data-testid="flying-coin-pop"
+            className="fixed flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#FFF4CC] border-2 border-[#2D231E] font-display text-sm sm:text-base font-extrabold text-[#B87412] shadow-md animate-fly-coin whitespace-nowrap"
+            style={
+              {
+                left: `${coin.x}px`,
+                top: `${coin.y}px`,
+                '--dx': `${coin.dx}px`,
+                '--dy': `${coin.dy}px`,
+              } as React.CSSProperties
+            }
+          >
+            <CoinIcon className="w-4 h-4 shrink-0" />
+            <span>+{coin.amount} Coins</span>
+          </div>
+        ))}
+      </div>
+
+      {/* RENAME PET MODAL */}
+      {showRename && (
+        <RenameModal
+          currentName={saveState.petName}
+          onSave={(newName) => {
+            setSaveState((prev) => ({ ...prev, petName: newName }));
+            setShowRename(false);
+            soundFx.playCelebrate();
+            triggerCue('jump_happy', 'excited');
+            speakPipLine(`Yay! I love my name ${newName}! Let us play!`);
+          }}
+          onClose={() => setShowRename(false)}
+        />
+      )}
+
+      {/* PAUSE MODAL */}
+      {gameState === 'paused' && (
+        <PauseModal
+          petName={saveState.petName}
+          coins={saveState.coins}
+          meters={saveState.meters}
+          totalInteractions={saveState.totalInteractions}
+          onResume={() => setGameState('playing')}
+          onReset={handleResetGame}
+          onTitle={() => {
+            stopAllVoiceAndAudio();
+            setWaterOn(false);
+            setGameState('title');
+          }}
+        />
+      )}
+    </main>
+  );
+}

@@ -1,0 +1,1601 @@
+import React, { useEffect, useRef } from 'react';
+import type {
+  AccessorySlot,
+  PetEmotion,
+  RoomScene,
+} from '../game/petEngine';
+import type {
+  ActiveMode,
+  CompanionCue,
+  GentleNudgeKind,
+  TickleSpotId,
+} from '../game/localCompanion';
+
+export interface BathSmudge {
+  id: string;
+  /** SVG coordinates inside 400x410 viewBox */
+  x: number;
+  y: number;
+  r: number;
+  cleaned: boolean;
+}
+
+export interface BathFoamSpot {
+  id: string;
+  x: number;
+  y: number;
+  r: number;
+}
+
+interface PipCharacterRigProps {
+  petName: string;
+  emotion: PetEmotion;
+  animationCue: CompanionCue;
+  cueToken: number;
+  isSpeaking: boolean;
+  isNapping: boolean;
+  room: RoomScene;
+  activeMode?: ActiveMode;
+  equippedAccessories: Partial<Record<AccessorySlot, string>>;
+  interactive: boolean;
+  isFoodHovering?: boolean;
+  isAccessoryHovering?: boolean;
+  isToyHovering?: boolean;
+  bathSmudges?: BathSmudge[];
+  bathFoamSpots?: BathFoamSpot[];
+  waterOn?: boolean;
+  activeNudge?: GentleNudgeKind | null;
+  onTickleSpot?: (spot: TickleSpotId, clientX: number, clientY: number) => void;
+  onHeadPat?: () => void;
+  onNoseBoop?: () => void;
+  onBellyTickle?: () => void;
+}
+
+interface Particle {
+  active: boolean;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  size: number;
+  life: number;
+  maxLife: number;
+  rot: number;
+  vrot: number;
+  kind:
+    | 'heart'
+    | 'sparkle'
+    | 'bubble'
+    | 'zzz'
+    | 'note'
+    | 'crumb'
+    | 'feather'
+    | 'confetti'
+    | 'water';
+  color: string;
+}
+
+const PARTICLE_POOL_SIZE = 72;
+
+export const PipCharacterRig: React.FC<PipCharacterRigProps> = ({
+  petName,
+  emotion,
+  animationCue,
+  cueToken,
+  isSpeaking,
+  isNapping,
+  room,
+  activeMode = 'feed',
+  equippedAccessories,
+  interactive,
+  isFoodHovering = false,
+  isAccessoryHovering = false,
+  isToyHovering = false,
+  bathSmudges = [],
+  bathFoamSpots = [],
+  waterOn = false,
+  activeNudge = null,
+  onTickleSpot,
+  onHeadPat,
+  onNoseBoop,
+  onBellyTickle,
+}) => {
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  // Direct SVG bone refs mutated inside 60fps loop (zero React re-renders)
+  const bodyGroupRef = useRef<SVGGElement | null>(null);
+  const headGroupRef = useRef<SVGGElement | null>(null);
+  const leftEarRef = useRef<SVGGElement | null>(null);
+  const rightEarRef = useRef<SVGGElement | null>(null);
+  const tailGroupRef = useRef<SVGGElement | null>(null);
+  const leftArmRef = useRef<SVGGElement | null>(null);
+  const rightArmRef = useRef<SVGGElement | null>(null);
+  const leftFootRef = useRef<SVGGElement | null>(null);
+  const rightFootRef = useRef<SVGGElement | null>(null);
+  const pupilsRef = useRef<SVGGElement | null>(null);
+  const eyelidsRef = useRef<SVGGElement | null>(null);
+  const mouthOpenRef = useRef<SVGEllipseElement | null>(null);
+  const shadowRef = useRef<SVGEllipseElement | null>(null);
+
+  // Latest prop values kept in ref so RAF loop never tears down
+  const propsRef = useRef({
+    emotion,
+    animationCue,
+    isSpeaking,
+    isNapping,
+    room,
+    isFoodHovering,
+    waterOn,
+  });
+  propsRef.current = {
+    emotion,
+    animationCue,
+    isSpeaking,
+    isNapping,
+    room,
+    isFoodHovering,
+    waterOn,
+  };
+
+  // Cue timer state in ref
+  const animStateRef = useRef({
+    activeCue: animationCue as CompanionCue,
+    cueElapsed: 99,
+    pointerX: 0,
+    pointerY: 0,
+    lookX: 0,
+    lookY: 0,
+    nextBlink: 2.6,
+    blinkTimer: 0,
+    ambientSpawnTimer: 0,
+    waterSpawnTimer: 0,
+  });
+
+  // Pre-allocated zero-GC particle ring buffer
+  const poolRef = useRef<Particle[]>(
+    Array.from({ length: PARTICLE_POOL_SIZE }, () => ({
+      active: false,
+      x: 0,
+      y: 0,
+      vx: 0,
+      vy: 0,
+      size: 10,
+      life: 0,
+      maxLife: 1,
+      rot: 0,
+      vrot: 0,
+      kind: 'sparkle',
+      color: '#F5B83D',
+    }))
+  );
+  const poolIndexRef = useRef(0);
+
+  const spawnBurst = (
+    kind: Particle['kind'],
+    count: number,
+    originX = 0.5,
+    originY = 0.45
+  ) => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const w = canvas.width;
+    const h = canvas.height;
+    const palette: Record<Particle['kind'], string[]> = {
+      heart: ['#F4715E', '#FF9B8A', '#F76E8E'],
+      sparkle: ['#F5B83D', '#FFE07D', '#2BA89E', '#FF9F68'],
+      bubble: ['#9AE5F5', '#CBEFFA', '#FFFFFF'],
+      zzz: ['#FFF0B8', '#D7D0FF'],
+      note: ['#F4715E', '#7E6BC4', '#2BA89E'],
+      crumb: ['#E8A525', '#C97B3A', '#F48A77'],
+      feather: ['#FFFDF7', '#FFE5B4', '#FFD1DC', '#BEEBF7'],
+      confetti: ['#F4715E', '#F5B83D', '#2BA89E', '#7E6BC4', '#FF7BB0', '#58C472'],
+      water: ['#7AD7F0', '#B8EEFA', '#FFFFFF'],
+    };
+    const colors = palette[kind];
+
+    for (let i = 0; i < count; i++) {
+      const p = poolRef.current[poolIndexRef.current];
+      poolIndexRef.current = (poolIndexRef.current + 1) % PARTICLE_POOL_SIZE;
+      const spread =
+        kind === 'water'
+          ? (Math.random() - 0.5) * w * 0.52
+          : (Math.random() - 0.5) * w * 0.36;
+      p.active = true;
+      p.x = w * originX + spread;
+      p.y =
+        kind === 'water'
+          ? h * 0.08 + Math.random() * 18
+          : h * originY + (Math.random() - 0.5) * 32;
+      p.vx =
+        kind === 'water'
+          ? (Math.random() - 0.5) * 20
+          : kind === 'confetti'
+            ? (Math.random() - 0.5) * 150
+            : (Math.random() - 0.5) * 72;
+      p.vy =
+        kind === 'water'
+          ? 240 + Math.random() * 140
+          : kind === 'confetti'
+            ? -110 - Math.random() * 110
+            : kind === 'feather'
+              ? -35 - Math.random() * 40
+              : kind === 'crumb'
+                ? -55 - Math.random() * 60
+                : -45 - Math.random() * 75;
+      p.size =
+        kind === 'bubble'
+          ? 10 + Math.random() * 14
+          : kind === 'water'
+            ? 8 + Math.random() * 6
+            : kind === 'feather'
+              ? 14 + Math.random() * 7
+              : kind === 'confetti'
+                ? 8 + Math.random() * 6
+                : kind === 'zzz'
+                  ? 16 + Math.random() * 8
+                  : 10 + Math.random() * 8;
+      p.life = 0;
+      p.maxLife =
+        kind === 'water'
+          ? 0.95 + Math.random() * 0.35
+          : kind === 'feather'
+            ? 1.45 + Math.random() * 0.5
+            : kind === 'confetti'
+              ? 1.35 + Math.random() * 0.5
+              : kind === 'zzz'
+                ? 2.1
+                : 1.0 + Math.random() * 0.7;
+      p.rot = Math.random() * Math.PI * 2;
+      p.vrot = (Math.random() - 0.5) * 6;
+      p.kind = kind;
+      p.color = colors[i % colors.length];
+    }
+  };
+
+  // Trigger cue animation & synced particles whenever cueToken increments
+  useEffect(() => {
+    const st = animStateRef.current;
+    st.activeCue = animationCue;
+    st.cueElapsed = 0;
+
+    if (animationCue === 'jump_happy') {
+      spawnBurst('sparkle', 10, 0.5, 0.38);
+      spawnBurst('heart', 4, 0.5, 0.36);
+    } else if (animationCue === 'giggle') {
+      spawnBurst('feather', 9, 0.5, 0.54);
+      spawnBurst('heart', 4, 0.5, 0.48);
+    } else if (animationCue === 'ear_flop') {
+      spawnBurst('sparkle', 9, 0.5, 0.24);
+      spawnBurst('note', 6, 0.5, 0.26);
+    } else if (animationCue === 'nose_boop') {
+      spawnBurst('confetti', 12, 0.5, 0.44);
+    } else if (animationCue === 'paw_dance') {
+      spawnBurst('sparkle', 10, 0.5, 0.72);
+      spawnBurst('note', 5, 0.5, 0.68);
+    } else if (animationCue === 'purr') {
+      spawnBurst('heart', 10, 0.5, 0.32);
+    } else if (animationCue === 'rainbow_celebrate') {
+      spawnBurst('confetti', 22, 0.5, 0.42);
+      spawnBurst('sparkle', 12, 0.5, 0.34);
+    } else if (animationCue === 'toy_flip') {
+      spawnBurst('sparkle', 11, 0.5, 0.42);
+      spawnBurst('confetti', 8, 0.5, 0.38);
+    } else if (animationCue === 'dance') {
+      spawnBurst('note', 8, 0.5, 0.35);
+      spawnBurst('sparkle', 5, 0.5, 0.45);
+    } else if (animationCue === 'eat') {
+      spawnBurst('crumb', 9, 0.5, 0.46);
+      spawnBurst('heart', 5, 0.5, 0.38);
+    } else if (animationCue === 'wash') {
+      spawnBurst('bubble', 10, 0.5, 0.44);
+      spawnBurst('sparkle', 5, 0.5, 0.38);
+    } else if (animationCue === 'yawn' || animationCue === 'sleep') {
+      spawnBurst('zzz', 4, 0.62, 0.28);
+    } else if (animationCue === 'play') {
+      spawnBurst('sparkle', 9, 0.5, 0.36);
+      spawnBurst('heart', 5, 0.5, 0.42);
+    } else if (animationCue === 'wave') {
+      spawnBurst('sparkle', 6, 0.62, 0.42);
+    } else if (animationCue === 'chilly_shiver') {
+      spawnBurst('sparkle', 14, 0.5, 0.42);
+      spawnBurst('confetti', 12, 0.5, 0.36);
+    } else if (animationCue === 'dance_twirl') {
+      spawnBurst('confetti', 16, 0.5, 0.4);
+      spawnBurst('note', 8, 0.5, 0.34);
+    } else if (animationCue === 'dance_hop') {
+      spawnBurst('sparkle', 12, 0.5, 0.45);
+      spawnBurst('note', 8, 0.5, 0.34);
+    } else if (animationCue === 'dance_toot') {
+      spawnBurst('confetti', 22, 0.5, 0.38);
+      spawnBurst('note', 8, 0.5, 0.34);
+    } else if (animationCue === 'dust_puff') {
+      spawnBurst('crumb', 10, 0.5, 0.68);
+    }
+  }, [animationCue, cueToken]);
+
+  // Global pointer tracking so Pip's eyes gently follow Evie's mouse/touch
+  useEffect(() => {
+    const handlePointerMove = (e: PointerEvent) => {
+      const stage = stageRef.current;
+      if (!stage) return;
+      const rect = stage.getBoundingClientRect();
+      const cx = rect.left + rect.width * 0.5;
+      const cy = rect.top + rect.height * 0.42;
+      const nx = Math.max(-1, Math.min(1, (e.clientX - cx) / 260));
+      const ny = Math.max(-1, Math.min(1, (e.clientY - cy) / 220));
+      animStateRef.current.pointerX = nx;
+      animStateRef.current.pointerY = ny;
+    };
+
+    window.addEventListener('pointermove', handlePointerMove, { passive: true });
+    return () => window.removeEventListener('pointermove', handlePointerMove);
+  }, []);
+
+  // Main 60fps decoupled rig & particle loop
+  useEffect(() => {
+    let rafId = 0;
+    let lastTime = performance.now();
+
+    const resizeCanvas = () => {
+      const canvas = canvasRef.current;
+      const stage = stageRef.current;
+      if (!canvas || !stage) return;
+      const rect = stage.getBoundingClientRect();
+      canvas.width = Math.min(540, Math.max(240, Math.round(rect.width)));
+      canvas.height = Math.min(540, Math.max(240, Math.round(rect.height)));
+    };
+    resizeCanvas();
+    const ro = new ResizeObserver(resizeCanvas);
+    if (stageRef.current) ro.observe(stageRef.current);
+
+    let hadParticlesLastFrame = false;
+
+    const drawParticles = (dt: number) => {
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+
+      let anyActive = false;
+      for (let i = 0; i < PARTICLE_POOL_SIZE; i++) {
+        if (poolRef.current[i].active) {
+          anyActive = true;
+          break;
+        }
+      }
+      if (!anyActive) {
+        if (hadParticlesLastFrame) {
+          ctx.clearRect(0, 0, canvas.width, canvas.height);
+          hadParticlesLastFrame = false;
+        }
+        return;
+      }
+      hadParticlesLastFrame = true;
+
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+      for (let i = 0; i < PARTICLE_POOL_SIZE; i++) {
+        const p = poolRef.current[i];
+        if (!p.active) continue;
+        p.life += dt;
+        if (p.life >= p.maxLife) {
+          p.active = false;
+          continue;
+        }
+        const progress = p.life / p.maxLife;
+        const alpha =
+          progress < 0.15 ? progress / 0.15 : 1 - (progress - 0.15) / 0.85;
+
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        p.rot += p.vrot * dt;
+
+        if (p.kind === 'crumb' || p.kind === 'confetti') {
+          p.vy += 220 * dt;
+        } else if (p.kind === 'bubble') {
+          p.x += Math.sin(p.life * 4.5 + i) * 18 * dt;
+        } else if (p.kind === 'feather') {
+          p.x += Math.sin(p.life * 5.2 + i) * 32 * dt;
+          p.vy += 28 * dt;
+        } else if (p.kind === 'water') {
+          p.vy += 280 * dt;
+        }
+
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+        ctx.translate(p.x, p.y);
+
+        if (p.kind === 'heart') {
+          const s = p.size * 0.55;
+          ctx.fillStyle = p.color;
+          ctx.beginPath();
+          ctx.moveTo(0, s * 0.8);
+          ctx.bezierCurveTo(-s * 1.4, -s * 0.2, -s * 0.8, -s * 1.3, 0, -s * 0.4);
+          ctx.bezierCurveTo(s * 0.8, -s * 1.3, s * 1.4, -s * 0.2, 0, s * 0.8);
+          ctx.fill();
+        } else if (p.kind === 'sparkle') {
+          const s = p.size * 0.58;
+          ctx.fillStyle = p.color;
+          ctx.beginPath();
+          ctx.moveTo(0, -s);
+          ctx.quadraticCurveTo(0, 0, s, 0);
+          ctx.quadraticCurveTo(0, 0, 0, s);
+          ctx.quadraticCurveTo(0, 0, -s, 0);
+          ctx.quadraticCurveTo(0, 0, 0, -s);
+          ctx.fill();
+        } else if (p.kind === 'bubble') {
+          ctx.strokeStyle = '#FFFFFF';
+          ctx.lineWidth = 2;
+          ctx.fillStyle = 'rgba(178, 236, 250, 0.38)';
+          ctx.beginPath();
+          ctx.arc(0, 0, p.size * 0.5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = 'rgba(255,255,255,0.85)';
+          ctx.beginPath();
+          ctx.arc(-p.size * 0.16, -p.size * 0.16, p.size * 0.12, 0, Math.PI * 2);
+          ctx.fill();
+        } else if (p.kind === 'feather') {
+          ctx.rotate(p.rot);
+          ctx.fillStyle = p.color;
+          ctx.strokeStyle = 'rgba(74, 59, 50, 0.35)';
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.ellipse(0, 0, p.size * 0.55, p.size * 0.22, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        } else if (p.kind === 'confetti') {
+          ctx.rotate(p.rot);
+          ctx.fillStyle = p.color;
+          ctx.fillRect(-p.size * 0.45, -p.size * 0.28, p.size * 0.9, p.size * 0.56);
+        } else if (p.kind === 'water') {
+          ctx.fillStyle = p.color;
+          ctx.beginPath();
+          ctx.moveTo(0, -p.size * 0.65);
+          ctx.quadraticCurveTo(p.size * 0.42, p.size * 0.2, 0, p.size * 0.55);
+          ctx.quadraticCurveTo(-p.size * 0.42, p.size * 0.2, 0, -p.size * 0.65);
+          ctx.fill();
+        } else if (p.kind === 'zzz') {
+          ctx.font = `700 ${Math.round(p.size)}px Fredoka, sans-serif`;
+          ctx.fillStyle = p.color;
+          ctx.strokeStyle = 'rgba(45, 35, 30, 0.5)';
+          ctx.lineWidth = 2.5;
+          ctx.strokeText('z', 0, 0);
+          ctx.fillText('z', 0, 0);
+        } else if (p.kind === 'note') {
+          ctx.fillStyle = p.color;
+          ctx.beginPath();
+          ctx.ellipse(0, 4, 5.5, 4, -0.35, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillRect(3.5, -10, 2.5, 14);
+          ctx.fillRect(3.5, -10, 8, 3);
+        } else {
+          ctx.fillStyle = p.color;
+          ctx.beginPath();
+          ctx.arc(0, 0, p.size * 0.28, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        ctx.restore();
+      }
+    };
+
+    const tick = (now: number) => {
+      const dt = Math.min((now - lastTime) / 1000, 0.05);
+      lastTime = now;
+
+      const t = now / 1000;
+      const st = animStateRef.current;
+      const {
+        emotion: emo,
+        isSpeaking: speaking,
+        isNapping: napping,
+        room: currentRoom,
+        isFoodHovering: foodHover,
+        waterOn: showering,
+      } = propsRef.current;
+
+      st.cueElapsed += dt;
+
+      // Continuous sparkling water droplets when Bath faucet is ON
+      st.waterSpawnTimer += dt;
+      if (showering && st.waterSpawnTimer > 0.065) {
+        st.waterSpawnTimer = 0;
+        spawnBurst('water', 3, 0.5, 0.1);
+        if (Math.random() < 0.25) {
+          spawnBurst('sparkle', 1, 0.5, 0.45);
+        }
+      }
+
+      // Ambient room particles
+      st.ambientSpawnTimer += dt;
+      if (currentRoom === 'bath' && st.ambientSpawnTimer > 0.65) {
+        st.ambientSpawnTimer = 0;
+        spawnBurst('bubble', 2, 0.5, 0.72);
+      } else if (napping && st.ambientSpawnTimer > 1.35) {
+        st.ambientSpawnTimer = 0;
+        spawnBurst('zzz', 1, 0.62, 0.3);
+      }
+
+      // Smooth eye gaze interpolation
+      st.lookX += (st.pointerX - st.lookX) * Math.min(1, dt * 8);
+      st.lookY += (st.pointerY - st.lookY) * Math.min(1, dt * 8);
+
+      // Periodic blinking
+      st.nextBlink -= dt;
+      if (st.nextBlink <= 0) {
+        st.blinkTimer = 0.16;
+        st.nextBlink = 2.6 + Math.random() * 2.8;
+      }
+      if (st.blinkTimer > 0) {
+        st.blinkTimer = Math.max(0, st.blinkTimer - dt);
+      }
+
+      // Base breathing & idle life
+      const breathe = Math.sin(t * (napping ? 1.5 : 2.6));
+      let bodyY = breathe * (napping ? 2.5 : 3.2);
+      let bodyX = 0;
+      let bodyRot = 0;
+      let scaleX = 1 - breathe * 0.014;
+      let scaleY = 1 + breathe * 0.016;
+      let headRot = Math.sin(t * 1.4) * 2.4 + st.lookX * 4;
+      let leftEarRot = Math.sin(t * 2.1) * 3.5;
+      let rightEarRot = -Math.sin(t * 2.1 + 0.4) * 3.5;
+      let tailRot =
+        Math.sin(t * (emo === 'excited' || foodHover ? 8.5 : napping ? 1.2 : 4.2)) *
+        (emo === 'excited' || foodHover ? 16 : 9);
+      let leftArmRot = Math.sin(t * 2.4) * 4;
+      let rightArmRot = -Math.sin(t * 2.4) * 4;
+      let leftFootY = 0;
+      let rightFootY = 0;
+      let mouthRy = speaking ? 4.5 + Math.abs(Math.sin(t * 17)) * 7.5 : 0;
+
+      // Food hovering over Pip -> open mouth excitedly!
+      if (foodHover) {
+        mouthRy = Math.max(mouthRy, 10.5 + Math.sin(t * 10) * 1.8);
+        bodyY -= 4;
+        leftEarRot += 10;
+        rightEarRot -= 10;
+        leftArmRot += 18;
+        rightArmRot -= 18;
+      }
+
+      // Emotion posture accents
+      if (emo === 'sleepy' || napping) {
+        leftEarRot -= 16;
+        rightEarRot += 16;
+        headRot = Math.sin(t * 0.9) * 3.5 + 4;
+      } else if (emo === 'excited') {
+        bodyY += Math.abs(Math.sin(t * 6.5)) * -5;
+        leftEarRot += 8;
+        rightEarRot -= 8;
+      } else if (emo === 'hungry') {
+        leftEarRot -= 8;
+        rightEarRot += 8;
+      }
+
+      // Choreographed animationCue overlays (1.85s duration)
+      const cT = st.cueElapsed;
+      if (cT < 1.85) {
+        const env = Math.sin(Math.min(1, cT / 1.85) * Math.PI);
+        switch (st.activeCue) {
+          case 'jump_happy':
+          case 'rainbow_celebrate': {
+            const hop = Math.abs(Math.sin(cT * 6.2));
+            bodyY -= hop * 40 * env;
+            scaleX = 1 - (hop - 0.35) * 0.16 * env;
+            scaleY = 1 + (hop - 0.35) * 0.18 * env;
+            leftArmRot += 48 * hop * env;
+            rightArmRot -= 48 * hop * env;
+            leftEarRot += 16 * hop * env;
+            rightEarRot -= 16 * hop * env;
+            break;
+          }
+          case 'giggle': {
+            const shake = Math.sin(cT * 26) * env;
+            bodyX += shake * 7;
+            headRot += shake * 11;
+            scaleX = 1 + Math.abs(shake) * 0.1;
+            scaleY = 1 - Math.abs(shake) * 0.08;
+            leftArmRot += 28 * env;
+            rightArmRot -= 28 * env;
+            mouthRy = Math.max(mouthRy, 8 * env);
+            break;
+          }
+          case 'ear_flop': {
+            const spin = Math.sin(cT * 18) * env;
+            leftEarRot += spin * 42;
+            rightEarRot -= spin * 42;
+            headRot += spin * 14;
+            bodyY -= Math.abs(spin) * 12;
+            break;
+          }
+          case 'nose_boop': {
+            // Squish bounce + cute sneeze recoil
+            const squish = Math.sin(Math.min(1, cT / 0.9) * Math.PI);
+            scaleX = 1 + squish * 0.16 * env;
+            scaleY = 1 - squish * 0.14 * env;
+            headRot -= Math.sin(cT * 14) * 10 * env;
+            mouthRy = Math.max(mouthRy, 7.5 * squish);
+            break;
+          }
+          case 'paw_dance': {
+            const kick = Math.sin(cT * 16) * env;
+            leftFootY = Math.min(0, kick * 18);
+            rightFootY = Math.min(0, -kick * 18);
+            bodyY -= Math.abs(kick) * 16;
+            bodyX += kick * 9;
+            leftArmRot = (28 + kick * 24) * env;
+            rightArmRot = (-28 + kick * 24) * env;
+            break;
+          }
+          case 'purr': {
+            const sway = Math.sin(cT * 6.5) * env;
+            headRot += sway * 11;
+            bodyX += sway * 4;
+            scaleX = 1 + 0.04 * env;
+            scaleY = 1 - 0.03 * env;
+            leftEarRot -= 10 * env;
+            rightEarRot += 10 * env;
+            break;
+          }
+          case 'toy_flip': {
+            const progress = Math.min(1, cT / 1.15);
+            bodyRot = Math.sin(progress * Math.PI) * 360 * (progress < 1 ? 1 : 0);
+            bodyY -= Math.sin(progress * Math.PI) * 44;
+            leftArmRot += 45 * env;
+            rightArmRot -= 45 * env;
+            break;
+          }
+          case 'yawn': {
+            const stretch = Math.sin(Math.min(1, cT / 1.7) * Math.PI);
+            scaleY = 1 + stretch * 0.07;
+            scaleX = 1 - stretch * 0.05;
+            headRot -= stretch * 7;
+            leftArmRot += stretch * 36;
+            rightArmRot -= stretch * 36;
+            mouthRy = Math.max(mouthRy, 11 * stretch);
+            break;
+          }
+          case 'dance': {
+            const beat = Math.sin(cT * 10.5);
+            bodyX += beat * 14 * env;
+            bodyY -= Math.abs(beat) * 14 * env;
+            headRot += beat * 11 * env;
+            leftArmRot = (32 + beat * 28) * env;
+            rightArmRot = (-32 + beat * 28) * env;
+            tailRot = beat * 26 * env;
+            break;
+          }
+          case 'eat': {
+            const chomp = Math.abs(Math.sin(cT * 14));
+            scaleY = 1 - chomp * 0.06 * env;
+            scaleX = 1 + chomp * 0.06 * env;
+            leftArmRot -= 28 * env;
+            rightArmRot += 28 * env;
+            mouthRy = Math.max(mouthRy, 2.5 + chomp * 9 * env);
+            break;
+          }
+          case 'wash': {
+            const scrub = Math.sin(cT * 16) * env;
+            bodyX += scrub * 7;
+            headRot += scrub * 10;
+            leftArmRot = (26 + scrub * 22) * env;
+            rightArmRot = (-26 + scrub * 22) * env;
+            scaleX = 1 + Math.abs(scrub) * 0.06;
+            scaleY = 1 - Math.abs(scrub) * 0.05;
+            break;
+          }
+          case 'sleep': {
+            const snuggle = Math.sin(Math.min(1, cT / 1.8) * Math.PI);
+            bodyY += snuggle * 10;
+            scaleY = 1 - snuggle * 0.06;
+            scaleX = 1 + snuggle * 0.06;
+            headRot += snuggle * 9;
+            leftEarRot -= snuggle * 18;
+            rightEarRot += snuggle * 18;
+            break;
+          }
+          case 'play': {
+            const bounce = Math.abs(Math.sin(cT * 7.2));
+            const sway = Math.sin(cT * 7.2);
+            bodyY -= bounce * 26 * env;
+            bodyX += sway * 12 * env;
+            headRot += sway * 10 * env;
+            leftArmRot = (40 + sway * 18) * env;
+            rightArmRot = (-40 + sway * 18) * env;
+            tailRot = sway * 28 * env;
+            break;
+          }
+          case 'wave': {
+            const waveArc = Math.sin(cT * 14) * env;
+            rightArmRot = (-62 + waveArc * 22) * env;
+            headRot += 6 * env;
+            bodyY -= 5 * env;
+            break;
+          }
+          case 'chilly_shiver': {
+            const shiver = Math.sin(cT * 42) * env;
+            bodyX += shiver * 5.5;
+            headRot += shiver * 6;
+            leftEarRot += shiver * 10;
+            rightEarRot -= shiver * 10;
+            scaleX = 1 - Math.abs(shiver) * 0.05;
+            scaleY = 1 + Math.abs(shiver) * 0.05;
+            break;
+          }
+          case 'dance_twirl': {
+            const spinProgress = Math.min(1, cT / 1.35);
+            bodyRot = spinProgress < 1 ? spinProgress * 360 : 0;
+            bodyY -= Math.sin(spinProgress * Math.PI) * 28;
+            leftArmRot += 44 * env;
+            rightArmRot -= 44 * env;
+            break;
+          }
+          case 'dance_hop': {
+            const bounce = Math.abs(Math.sin(cT * 8.2));
+            bodyY -= bounce * 44 * env;
+            scaleX = 1 - (bounce - 0.35) * 0.14 * env;
+            scaleY = 1 + (bounce - 0.35) * 0.16 * env;
+            leftFootY = -bounce * 12 * env;
+            rightFootY = -bounce * 12 * env;
+            leftArmRot += 52 * bounce * env;
+            rightArmRot -= 52 * bounce * env;
+            break;
+          }
+          case 'dance_toot': {
+            const toot = Math.sin(cT * 16) * env;
+            bodyX += toot * 8;
+            headRot += toot * 12;
+            scaleX = 1 + 0.08 * env;
+            scaleY = 1 - 0.06 * env;
+            leftArmRot += 42 * env;
+            rightArmRot -= 58 * env;
+            mouthRy = Math.max(mouthRy, 9 * env);
+            break;
+          }
+          case 'dust_puff': {
+            const puff = Math.sin(cT * 20) * env;
+            bodyX += puff * 4;
+            leftEarRot -= 12 * env;
+            rightEarRot += 12 * env;
+            break;
+          }
+        }
+      }
+
+      // Apply direct SVG transforms
+      if (bodyGroupRef.current) {
+        bodyGroupRef.current.setAttribute(
+          'transform',
+          `translate(${(200 + bodyX).toFixed(2)} ${(250 + bodyY).toFixed(2)}) rotate(${bodyRot.toFixed(1)}) scale(${scaleX.toFixed(3)} ${scaleY.toFixed(3)}) translate(-200 -250)`
+        );
+      }
+      if (headGroupRef.current) {
+        headGroupRef.current.setAttribute(
+          'transform',
+          `rotate(${headRot.toFixed(2)} 200 185)`
+        );
+      }
+      if (leftEarRef.current) {
+        leftEarRef.current.setAttribute(
+          'transform',
+          `rotate(${leftEarRot.toFixed(2)} 135 120)`
+        );
+      }
+      if (rightEarRef.current) {
+        rightEarRef.current.setAttribute(
+          'transform',
+          `rotate(${rightEarRot.toFixed(2)} 265 120)`
+        );
+      }
+      if (tailGroupRef.current) {
+        tailGroupRef.current.setAttribute(
+          'transform',
+          `rotate(${tailRot.toFixed(2)} 245 275)`
+        );
+      }
+      if (leftArmRef.current) {
+        leftArmRef.current.setAttribute(
+          'transform',
+          `rotate(${leftArmRot.toFixed(2)} 148 232)`
+        );
+      }
+      if (rightArmRef.current) {
+        rightArmRef.current.setAttribute(
+          'transform',
+          `rotate(${rightArmRot.toFixed(2)} 252 232)`
+        );
+      }
+      if (leftFootRef.current) {
+        leftFootRef.current.setAttribute(
+          'transform',
+          `translate(0 ${leftFootY.toFixed(1)})`
+        );
+      }
+      if (rightFootRef.current) {
+        rightFootRef.current.setAttribute(
+          'transform',
+          `translate(0 ${rightFootY.toFixed(1)})`
+        );
+      }
+      if (pupilsRef.current) {
+        pupilsRef.current.setAttribute(
+          'transform',
+          `translate(${(st.lookX * 5.2).toFixed(2)} ${(st.lookY * 3.8).toFixed(2)})`
+        );
+      }
+      if (eyelidsRef.current) {
+        const closed =
+          napping ||
+          st.blinkTimer > 0 ||
+          ((st.activeCue === 'giggle' || st.activeCue === 'purr') &&
+            st.cueElapsed < 1.3);
+        eyelidsRef.current.setAttribute(
+          'opacity',
+          closed ? '1' : emo === 'sleepy' ? '0.6' : '0'
+        );
+      }
+      if (mouthOpenRef.current) {
+        mouthOpenRef.current.setAttribute('ry', mouthRy.toFixed(2));
+        mouthOpenRef.current.setAttribute('opacity', mouthRy > 0.6 ? '1' : '0');
+      }
+      if (shadowRef.current) {
+        const lift = Math.max(0, -bodyY);
+        const s = Math.max(0.65, 1 - lift / 95);
+        shadowRef.current.setAttribute('rx', (82 * s).toFixed(1));
+        shadowRef.current.setAttribute('opacity', (0.28 * s).toFixed(2));
+      }
+
+      drawParticles(dt);
+      rafId = requestAnimationFrame(tick);
+    };
+
+    rafId = requestAnimationFrame(tick);
+    return () => {
+      cancelAnimationFrame(rafId);
+      ro.disconnect();
+    };
+  }, []);
+
+  const headAccessory = equippedAccessories.head;
+  const neckAccessory = equippedAccessories.neck;
+  const eyesAccessory = equippedAccessories.eyes;
+  const backAccessory = equippedAccessories.back;
+  const handAccessory = equippedAccessories.hand;
+
+  const handleSpotClick = (
+    spot: TickleSpotId,
+    e: React.MouseEvent<HTMLButtonElement>
+  ) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const cx = e.clientX || rect.left + rect.width / 2;
+    const cy = e.clientY || rect.top + rect.height / 2;
+    if (onTickleSpot) {
+      onTickleSpot(spot, cx, cy);
+      return;
+    }
+    if (spot === 'head') onHeadPat?.();
+    else if (spot === 'nose') onNoseBoop?.();
+    else if (spot === 'belly') onBellyTickle?.();
+  };
+
+  const showTickleCues = interactive && activeMode === 'tickle';
+
+  return (
+    <div
+      ref={stageRef}
+      data-testid="pip-stage"
+      data-emotion={emotion}
+      data-cue={animationCue}
+      className="relative w-[320px] h-[330px] sm:w-[410px] sm:h-[420px] md:w-[460px] md:h-[465px] flex items-center justify-center select-none"
+    >
+      {/* Pooled particle overlay canvas scoped to character stage */}
+      <canvas
+        ref={canvasRef}
+        className="pointer-events-none absolute inset-0 w-full h-full z-20"
+      />
+
+      {/* Bath Showerhead Visual when Water is ON */}
+      {room === 'bath' && waterOn && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -top-2 left-1/2 -translate-x-1/2 z-20 flex flex-col items-center animate-pop-in"
+        >
+          <div className="w-24 h-6 rounded-b-full bg-[#4CC2E0] border-[2.5px] border-[#2D231E] shadow-sm flex items-center justify-around px-3">
+            <span className="w-1.5 h-1.5 rounded-full bg-white" />
+            <span className="w-1.5 h-1.5 rounded-full bg-white" />
+            <span className="w-1.5 h-1.5 rounded-full bg-white" />
+            <span className="w-1.5 h-1.5 rounded-full bg-white" />
+          </div>
+        </div>
+      )}
+
+      {/* Gentle Floating Thought-Bubble for Hungry / Bath Nudges */}
+      {activeNudge && (
+        <div
+          data-testid="pip-nudge-thought"
+          data-nudge-kind={activeNudge}
+          aria-hidden="true"
+          className="pointer-events-none absolute top-[6%] right-[2%] sm:right-[4%] z-30 flex flex-col items-center animate-float-gentle"
+        >
+          <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-full bg-[#FFFDF7]/96 border-[3px] border-[#2D231E] shadow-[0_5px_0_rgba(45,35,30,0.2)] flex items-center justify-center">
+            {activeNudge === 'hungry' ? (
+              <svg viewBox="0 0 64 64" className="w-11 h-11 sm:w-13 sm:h-13">
+                <path d="M16 34 L21 54 H43 L48 34 Z" fill="#F2C27B" stroke="#2D231E" strokeWidth="3.2" strokeLinejoin="round" />
+                <path d="M14 34 C14 21, 24 14, 32 14 C40 14, 50 21, 50 34 Z" fill="#FF8DA1" stroke="#2D231E" strokeWidth="3.2" />
+                <circle cx="32" cy="12" r="5.5" fill="#E94E58" stroke="#2D231E" strokeWidth="2.8" />
+              </svg>
+            ) : (
+              <svg viewBox="0 0 56 52" className="w-11 h-11 sm:w-13 sm:h-13">
+                <circle cx="14" cy="14" r="6" fill="#B5EEFA" stroke="#2D231E" strokeWidth="2.2" />
+                <circle cx="44" cy="12" r="4.5" fill="#DDF8FF" stroke="#2D231E" strokeWidth="2" />
+                <path d="M10 32 C10 24, 20 24, 26 26 C33 28, 40 25, 42 32 C42 40, 34 43, 24 43 C14 43, 10 39, 10 32 Z" fill="#FFD43B" stroke="#2D231E" strokeWidth="2.8" />
+                <circle cx="32" cy="20" r="8.5" fill="#FFD43B" stroke="#2D231E" strokeWidth="2.8" />
+                <path d="M40 19 L47 21 L40 24 Z" fill="#F4715E" stroke="#2D231E" strokeWidth="2.2" strokeLinejoin="round" />
+                <circle cx="34" cy="18" r="2" fill="#2D231E" />
+              </svg>
+            )}
+          </div>
+          <div className="-mt-1 -ml-8 flex items-center gap-1">
+            <span className="w-3.5 h-3.5 rounded-full bg-[#FFFDF7] border-2 border-[#2D231E]" />
+            <span className="w-2 h-2 rounded-full bg-[#FFFDF7] border-2 border-[#2D231E] translate-y-2" />
+          </div>
+        </div>
+      )}
+
+      {/* Character SVG Rig + Drop Zone */}
+      <div
+        data-testid="pip-drop-zone"
+        className="relative z-10 w-[270px] h-[288px] sm:w-[335px] sm:h-[355px] md:w-[375px] md:h-[395px]"
+      >
+        {/* Glowing Face / Mouth Drop Highlight when hovering food */}
+        {isFoodHovering && (
+          <div
+            data-testid="pip-mouth-highlight"
+            aria-hidden="true"
+            className="pointer-events-none absolute top-[35%] left-[26%] w-[48%] h-[28%] rounded-full border-4 border-dashed border-[#F5B83D] bg-[#FFF099]/35 animate-pulse z-20"
+          />
+        )}
+
+        {/* Glowing Head Highlight when hovering Hat / Bow / Shades */}
+        {isAccessoryHovering && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute top-[12%] left-[20%] w-[60%] h-[42%] rounded-full border-4 border-dashed border-[#7E6BC4] bg-[#DFD2FF]/30 animate-pulse z-20"
+          />
+        )}
+
+        {/* Glowing Body Highlight when hovering Silly Toy */}
+        {isToyHovering && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute top-[22%] left-[16%] w-[68%] h-[62%] rounded-full border-4 border-dashed border-[#2BA89E] bg-[#A7ECE6]/25 animate-pulse z-20"
+          />
+        )}
+
+        <svg
+          viewBox="0 0 400 410"
+          className="w-full h-full overflow-visible"
+          role="img"
+          aria-label={`${petName} the virtual pet feeling ${emotion}`}
+        >
+          <defs>
+            <radialGradient id="furMain" cx="45%" cy="35%" r="65%">
+              <stop offset="0%" stopColor="#FFB97A" />
+              <stop offset="65%" stopColor="#F59656" />
+              <stop offset="100%" stopColor="#E1793B" />
+            </radialGradient>
+            <radialGradient id="furBelly" cx="50%" cy="40%" r="60%">
+              <stop offset="0%" stopColor="#FFFDF7" />
+              <stop offset="100%" stopColor="#FCE9CD" />
+            </radialGradient>
+            <linearGradient id="earInner" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="#FFC1B8" />
+              <stop offset="100%" stopColor="#F59387" />
+            </linearGradient>
+            <radialGradient id="eyeIris" cx="45%" cy="35%" r="65%">
+              <stop offset="0%" stopColor="#5C3D2E" />
+              <stop offset="65%" stopColor="#2E1C14" />
+              <stop offset="100%" stopColor="#1B100B" />
+            </radialGradient>
+          </defs>
+
+          {/* Soft grounded shadow on rug */}
+          <ellipse
+            ref={shadowRef}
+            cx="200"
+            cy="352"
+            rx="82"
+            ry="18"
+            fill="#3B291E"
+            opacity="0.28"
+          />
+
+          <g ref={bodyGroupRef}>
+            {/* Back Accessory: Shimmering Butterfly Wings */}
+            {backAccessory === 'butterfly_wings' && (
+              <g data-testid="equipped-butterfly-wings">
+                <path
+                  d="M150 242 C82 178, 42 222, 86 266 C60 290, 88 326, 146 286 Z"
+                  fill="#D6B4FF"
+                  fillOpacity="0.9"
+                  stroke="#3A261B"
+                  strokeWidth="4"
+                  strokeLinejoin="round"
+                />
+                <circle cx="102" cy="236" r="14" fill="#FF9ED2" opacity="0.8" />
+                <circle cx="106" cy="282" r="9" fill="#FFE07D" opacity="0.9" />
+                <path
+                  d="M250 242 C318 178, 358 222, 314 266 C340 290, 312 326, 254 286 Z"
+                  fill="#D6B4FF"
+                  fillOpacity="0.9"
+                  stroke="#3A261B"
+                  strokeWidth="4"
+                  strokeLinejoin="round"
+                />
+                <circle cx="298" cy="236" r="14" fill="#FF9ED2" opacity="0.8" />
+                <circle cx="294" cy="282" r="9" fill="#FFE07D" opacity="0.9" />
+              </g>
+            )}
+
+            {/* Fluffy Wagging Tail */}
+            <g ref={tailGroupRef}>
+              <path
+                d="M244 282 C296 292, 336 254, 326 210 C320 185, 294 186, 286 208 C280 225, 272 246, 240 256 Z"
+                fill="url(#furMain)"
+                stroke="#3A261B"
+                strokeWidth="4.5"
+                strokeLinejoin="round"
+              />
+              <path
+                d="M325 212 C320 189, 296 189, 289 208 C298 214, 314 218, 325 212 Z"
+                fill="#FFF8EB"
+                stroke="#3A261B"
+                strokeWidth="3.5"
+                strokeLinejoin="round"
+              />
+            </g>
+
+            {/* Little Articulated Feet */}
+            <g ref={leftFootRef}>
+              <ellipse
+                cx="162"
+                cy="334"
+                rx="28"
+                ry="18"
+                fill="#F59656"
+                stroke="#3A261B"
+                strokeWidth="4.5"
+              />
+              <ellipse cx="162" cy="338" rx="14" ry="9" fill="#FFF3DC" />
+            </g>
+            <g ref={rightFootRef}>
+              <ellipse
+                cx="238"
+                cy="334"
+                rx="28"
+                ry="18"
+                fill="#F59656"
+                stroke="#3A261B"
+                strokeWidth="4.5"
+              />
+              <ellipse cx="238" cy="338" rx="14" ry="9" fill="#FFF3DC" />
+            </g>
+
+            {/* Cozy Pear-shaped Torso */}
+            <path
+              d="M128 268 C126 218, 154 196, 200 196 C246 196, 274 218, 272 268 C270 318, 242 338, 200 338 C158 338, 130 318, 128 268 Z"
+              fill="url(#furMain)"
+              stroke="#3A261B"
+              strokeWidth="4.5"
+            />
+
+            {/* Cream Belly Patch */}
+            <ellipse
+              cx="200"
+              cy="280"
+              rx="48"
+              ry="46"
+              fill="url(#furBelly)"
+            />
+
+            {/* Left & Right Articulated Paws */}
+            <g ref={leftArmRef}>
+              <path
+                d="M148 232 C116 244, 108 274, 126 286 C140 295, 158 282, 162 260"
+                fill="url(#furMain)"
+                stroke="#3A261B"
+                strokeWidth="4.5"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+              <circle cx="132" cy="276" r="8" fill="#FFF3DC" />
+            </g>
+            <g ref={rightArmRef}>
+              <path
+                d="M252 232 C284 244, 292 274, 274 286 C260 295, 242 282, 238 260"
+                fill="url(#furMain)"
+                stroke="#3A261B"
+                strokeWidth="4.5"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+              <circle cx="268" cy="276" r="8" fill="#FFF3DC" />
+              {/* Hand Accessory: Magic Star Wand */}
+              {handAccessory === 'magic_wand' && (
+                <g data-testid="equipped-magic-wand" transform="translate(274, 272) rotate(22)">
+                  <rect
+                    x="-3.5"
+                    y="-58"
+                    width="7"
+                    height="62"
+                    rx="3.5"
+                    fill="#FF94C2"
+                    stroke="#3A261B"
+                    strokeWidth="3"
+                  />
+                  <path
+                    d="M0 -84 L7 -68 L24 -66 L11 -55 L15 -39 L0 -48 L-15 -39 L-11 -55 L-24 -66 L-7 -68 Z"
+                    fill="#FFE066"
+                    stroke="#3A261B"
+                    strokeWidth="3.2"
+                    strokeLinejoin="round"
+                  />
+                  <circle cx="0" cy="-60" r="4.5" fill="#FFFDF7" />
+                </g>
+              )}
+            </g>
+
+            {/* Neck Accessories */}
+            {neckAccessory === 'cozy_scarf' && (
+              <g>
+                <path
+                  d="M146 216 Q200 238 254 216 Q256 236 248 242 Q200 262 152 242 Q144 236 146 216 Z"
+                  fill="#2BA89E"
+                  stroke="#3A261B"
+                  strokeWidth="4"
+                  strokeLinejoin="round"
+                />
+                <path
+                  d="M214 238 L228 282 L250 274 L236 232 Z"
+                  fill="#238D85"
+                  stroke="#3A261B"
+                  strokeWidth="4"
+                  strokeLinejoin="round"
+                />
+              </g>
+            )}
+
+            {neckAccessory === 'daisy_collar' && (
+              <g>
+                <path
+                  d="M150 218 Q200 238 250 218"
+                  stroke="#F4715E"
+                  strokeWidth="12"
+                  strokeLinecap="round"
+                  fill="none"
+                />
+                <circle
+                  cx="200"
+                  cy="236"
+                  r="11"
+                  fill="#F5C04B"
+                  stroke="#3A261B"
+                  strokeWidth="3.5"
+                />
+              </g>
+            )}
+
+            {/* Articulated Head Group */}
+            <g ref={headGroupRef}>
+              {/* Left Big Fox-Kitten Ear */}
+              <g ref={leftEarRef}>
+                <path
+                  d="M126 140 C102 88, 108 50, 134 52 C158 54, 174 84, 172 122 Z"
+                  fill="url(#furMain)"
+                  stroke="#3A261B"
+                  strokeWidth="4.5"
+                  strokeLinejoin="round"
+                />
+                <path
+                  d="M132 126 C118 92, 121 70, 136 72 C150 74, 159 94, 158 118 Z"
+                  fill="url(#earInner)"
+                />
+              </g>
+
+              {/* Right Big Fox-Kitten Ear */}
+              <g ref={rightEarRef}>
+                <path
+                  d="M274 140 C298 88, 292 50, 266 52 C242 54, 226 84, 228 122 Z"
+                  fill="url(#furMain)"
+                  stroke="#3A261B"
+                  strokeWidth="4.5"
+                  strokeLinejoin="round"
+                />
+                <path
+                  d="M268 126 C282 92, 279 70, 264 72 C250 74, 241 94, 242 118 Z"
+                  fill="url(#earInner)"
+                />
+              </g>
+
+              {/* Soft Rounded Head + Cheek Tufts */}
+              <path
+                d="M116 170 C114 124, 148 98, 200 98 C252 98, 286 124, 284 170 C292 178, 290 194, 278 202 C266 224, 238 234, 200 234 C162 234, 134 224, 122 202 C110 194, 108 178, 116 170 Z"
+                fill="url(#furMain)"
+                stroke="#3A261B"
+                strokeWidth="4.5"
+                strokeLinejoin="round"
+              />
+
+              {/* Forehead Tuft */}
+              <path
+                d="M188 102 Q196 86 206 100 Q214 90 218 104"
+                fill="#FFB97A"
+                stroke="#3A261B"
+                strokeWidth="4"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+
+              {/* Soft Cream Cheek / Muzzle Mask */}
+              <path
+                d="M126 190 C138 172, 166 172, 200 176 C234 172, 262 172, 274 190 C266 218, 238 230, 200 230 C162 230, 134 218, 126 190 Z"
+                fill="#FFF8EC"
+              />
+
+              {/* Rosy Cheeks */}
+              <ellipse cx="145" cy="193" rx="14" ry="8.5" fill="#F88B83" opacity="0.52" />
+              <ellipse cx="255" cy="193" rx="14" ry="8.5" fill="#F88B83" opacity="0.52" />
+
+              {/* Expressive Eyes Base */}
+              <g>
+                <ellipse
+                  cx="166"
+                  cy="166"
+                  rx="20"
+                  ry="22"
+                  fill="#FFFFFF"
+                  stroke="#3A261B"
+                  strokeWidth="3.5"
+                />
+                <ellipse
+                  cx="234"
+                  cy="166"
+                  rx="20"
+                  ry="22"
+                  fill="#FFFFFF"
+                  stroke="#3A261B"
+                  strokeWidth="3.5"
+                />
+
+                {/* Tracking Pupils */}
+                <g ref={pupilsRef}>
+                  <circle cx="166" cy="167" r="13.5" fill="url(#eyeIris)" />
+                  <circle cx="161" cy="160" r="5" fill="#FFFFFF" />
+                  <circle cx="171" cy="173" r="2.4" fill="#FFFFFF" opacity="0.85" />
+
+                  <circle cx="234" cy="167" r="13.5" fill="url(#eyeIris)" />
+                  <circle cx="229" cy="160" r="5" fill="#FFFFFF" />
+                  <circle cx="239" cy="173" r="2.4" fill="#FFFFFF" opacity="0.85" />
+
+                  {(emotion === 'excited' || isFoodHovering) && (
+                    <>
+                      <path
+                        d="M166 159 l2 4 4 2 -4 2 -2 4 -2 -4 -4 -2 4 -2z"
+                        fill="#FFF099"
+                      />
+                      <path
+                        d="M234 159 l2 4 4 2 -4 2 -2 4 -2 -4 -4 -2 4 -2z"
+                        fill="#FFF099"
+                      />
+                    </>
+                  )}
+                </g>
+
+                {/* Eyelids for Blink / Sleepy / Giggle / Purr */}
+                <g ref={eyelidsRef} opacity="0">
+                  <ellipse cx="166" cy="166" rx="21.5" ry="23.5" fill="#F59656" />
+                  <path
+                    d="M148 168 Q166 156 184 168"
+                    stroke="#3A261B"
+                    strokeWidth="4.2"
+                    strokeLinecap="round"
+                    fill="none"
+                  />
+                  <ellipse cx="234" cy="166" rx="21.5" ry="23.5" fill="#F59656" />
+                  <path
+                    d="M216 168 Q234 156 252 168"
+                    stroke="#3A261B"
+                    strokeWidth="4.2"
+                    strokeLinecap="round"
+                    fill="none"
+                  />
+                </g>
+              </g>
+
+              {/* Eyebrows driven by Emotion */}
+              {emotion === 'hungry' && (
+                <g stroke="#3A261B" strokeWidth="3.8" strokeLinecap="round" fill="none">
+                  <path d="M148 138 Q162 132 176 141" />
+                  <path d="M252 138 Q238 132 224 141" />
+                </g>
+              )}
+              {emotion === 'silly' && (
+                <g stroke="#3A261B" strokeWidth="3.8" strokeLinecap="round" fill="none">
+                  <path d="M149 136 Q165 128 179 136" />
+                  <path d="M222 141 Q236 135 251 140" />
+                </g>
+              )}
+
+              {/* Cute Button Nose */}
+              <path
+                d="M192 184 Q200 179 208 184 Q208 193 200 195 Q192 193 192 184 Z"
+                fill="#4A2B22"
+              />
+              <ellipse cx="198" cy="184" rx="3" ry="1.6" fill="#9E6E60" opacity="0.65" />
+
+              {/* Smile + Dynamic Lip-Sync / Chomp / Open-for-Food Mouth */}
+              <path
+                d={
+                  emotion === 'hungry'
+                    ? 'M188 205 Q200 199 212 205'
+                    : 'M185 198 Q193 208 200 200 Q207 208 215 198'
+                }
+                stroke="#3A261B"
+                strokeWidth="3.6"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                fill="none"
+              />
+              {emotion === 'silly' && !isFoodHovering && (
+                <path
+                  d="M195 204 Q200 220 207 204 Z"
+                  fill="#F4715E"
+                  stroke="#3A261B"
+                  strokeWidth="2.6"
+                />
+              )}
+              <ellipse
+                ref={mouthOpenRef}
+                cx="200"
+                cy="206"
+                rx="11"
+                ry="0"
+                fill="#D95D5B"
+                stroke="#3A261B"
+                strokeWidth="3.2"
+                opacity="0"
+              />
+
+              {/* Eye Accessory: Sunglasses */}
+              {eyesAccessory === 'sunny_shades' && (
+                <g>
+                  <circle
+                    cx="166"
+                    cy="166"
+                    r="23"
+                    fill="rgba(54, 34, 24, 0.82)"
+                    stroke="#E89B2D"
+                    strokeWidth="4.5"
+                  />
+                  <circle
+                    cx="234"
+                    cy="166"
+                    r="23"
+                    fill="rgba(54, 34, 24, 0.82)"
+                    stroke="#E89B2D"
+                    strokeWidth="4.5"
+                  />
+                  <path d="M189 164 Q200 158 211 164" stroke="#E89B2D" strokeWidth="4.5" fill="none" />
+                  <path d="M154 156 L166 149" stroke="#FFFDF7" strokeWidth="3" strokeLinecap="round" opacity="0.6" />
+                  <path d="M222 156 L234 149" stroke="#FFFDF7" strokeWidth="3" strokeLinecap="round" opacity="0.6" />
+                </g>
+              )}
+
+              {/* Head Accessories: Bow, Crown, Party Hat, Wizard Hat */}
+              {headAccessory === 'berry_bow' && (
+                <g transform="translate(132, 92) rotate(-18)">
+                  <path
+                    d="M0 0 C-22 -16, -26 14, 0 6 C26 14, 22 -16, 0 0 Z"
+                    fill="#F4715E"
+                    stroke="#3A261B"
+                    strokeWidth="3.6"
+                    strokeLinejoin="round"
+                  />
+                  <circle cx="0" cy="3" r="6.5" fill="#FF9E8E" stroke="#3A261B" strokeWidth="3.2" />
+                </g>
+              )}
+
+              {headAccessory === 'starry_crown' && (
+                <g transform="translate(200, 92)">
+                  <path
+                    d="M-32 8 L-38 -24 L-14 -6 L0 -32 L14 -6 L38 -24 L32 8 Z"
+                    fill="#F5C04B"
+                    stroke="#3A261B"
+                    strokeWidth="4"
+                    strokeLinejoin="round"
+                  />
+                  <circle cx="0" cy="-8" r="5" fill="#F4715E" stroke="#3A261B" strokeWidth="2.2" />
+                  <circle cx="-18" cy="-2" r="3.5" fill="#2BA89E" />
+                  <circle cx="18" cy="-2" r="3.5" fill="#2BA89E" />
+                </g>
+              )}
+
+              {headAccessory === 'party_hat' && (
+                <g transform="translate(200, 95) rotate(-6)">
+                  <path
+                    d="M-32 8 L0 -68 L32 8 Z"
+                    fill="#FF6B9D"
+                    stroke="#3A261B"
+                    strokeWidth="4"
+                    strokeLinejoin="round"
+                  />
+                  <path d="M-21 -16 L21 -16" stroke="#F5C04B" strokeWidth="7" strokeLinecap="round" />
+                  <path d="M-12 -38 L12 -38" stroke="#53D2DC" strokeWidth="6" strokeLinecap="round" />
+                  <circle cx="0" cy="-70" r="10" fill="#F5C04B" stroke="#3A261B" strokeWidth="3.5" />
+                </g>
+              )}
+
+              {headAccessory === 'wizard_hat' && (
+                <g transform="translate(200, 94) rotate(-5)">
+                  <ellipse cx="0" cy="8" rx="58" ry="13" fill="#7E6BC4" stroke="#3A261B" strokeWidth="4" />
+                  <path
+                    d="M-36 6 L4 -74 L38 6 Z"
+                    fill="#7E6BC4"
+                    stroke="#3A261B"
+                    strokeWidth="4"
+                    strokeLinejoin="round"
+                  />
+                  <path d="M-28 2 Q0 10 28 2" stroke="#F5C04B" strokeWidth="6" fill="none" />
+                  <circle cx="2" cy="-32" r="4.5" fill="#FFF099" />
+                </g>
+              )}
+            </g>
+
+            {/* BATH MODE: Soft Removable Dirt Smudges on Pip */}
+            {room === 'bath' &&
+              bathSmudges.map(
+                (smudge) =>
+                  !smudge.cleaned && (
+                    <g
+                      key={smudge.id}
+                      data-testid={`bath-smudge-${smudge.id}`}
+                      opacity="0.72"
+                    >
+                      <ellipse
+                        cx={smudge.x}
+                        cy={smudge.y}
+                        rx={smudge.r}
+                        ry={smudge.r * 0.72}
+                        fill="#8E6342"
+                      />
+                      <circle
+                        cx={smudge.x + smudge.r * 0.55}
+                        cy={smudge.y - smudge.r * 0.35}
+                        r={smudge.r * 0.42}
+                        fill="#A1744F"
+                      />
+                    </g>
+                  )
+              )}
+
+            {/* BATH MODE: Fluffy Soapy Foam Puffs Built by Scrubbing */}
+            {room === 'bath' &&
+              bathFoamSpots.map((foam) => (
+                <g key={foam.id} data-testid={`bath-foam-${foam.id}`}>
+                  <circle
+                    cx={foam.x}
+                    cy={foam.y}
+                    r={foam.r}
+                    fill="#FFFFFF"
+                    fillOpacity="0.92"
+                    stroke="#9AE5F5"
+                    strokeWidth="2.8"
+                  />
+                  <circle
+                    cx={foam.x - foam.r * 0.55}
+                    cy={foam.y + foam.r * 0.25}
+                    r={foam.r * 0.65}
+                    fill="#FFFFFF"
+                    fillOpacity="0.9"
+                    stroke="#9AE5F5"
+                    strokeWidth="2.2"
+                  />
+                  <circle
+                    cx={foam.x + foam.r * 0.52}
+                    cy={foam.y + foam.r * 0.2}
+                    r={foam.r * 0.58}
+                    fill="#EBFBFF"
+                    fillOpacity="0.92"
+                  />
+                </g>
+              ))}
+          </g>
+        </svg>
+
+        {/* Accessible direct tactile touch/click zones on Pip (all 5 Tickle spots!) */}
+        {interactive && (
+          <>
+            {/* Ears spot */}
+            <button
+              type="button"
+              data-testid="tickle-spot-ears"
+              onClick={(e) => handleSpotClick('ears', e)}
+              aria-label={`Tickle ${petName}'s ears`}
+              title="Tap ears"
+              className="absolute top-[11%] left-[21%] w-[58%] h-[16%] rounded-full cursor-pointer bg-transparent focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-[#F5A623] flex items-center justify-between px-4"
+            >
+              {showTickleCues && (
+                <>
+                  <span className="w-5 h-5 rounded-full bg-[#FFE07D]/90 border-2 border-[#2D231E] animate-spot-twinkle shadow-sm" />
+                  <span className="w-5 h-5 rounded-full bg-[#FFE07D]/90 border-2 border-[#2D231E] animate-spot-twinkle shadow-sm" />
+                </>
+              )}
+            </button>
+
+            {/* Chin / Head spot */}
+            <button
+              type="button"
+              data-testid="tickle-spot-head"
+              onClick={(e) => handleSpotClick('head', e)}
+              aria-label={`Pat ${petName}'s head`}
+              title="Tap head"
+              className="absolute top-[25%] left-[30%] w-[40%] h-[14%] rounded-full cursor-pointer bg-transparent focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-[#F5A623] flex items-center justify-center"
+            >
+              {showTickleCues && (
+                <span className="w-5 h-5 rounded-full bg-[#FFB4A8]/90 border-2 border-[#2D231E] animate-spot-twinkle shadow-sm" />
+              )}
+            </button>
+
+            {/* Nose spot */}
+            <button
+              type="button"
+              data-testid="tickle-spot-nose"
+              onClick={(e) => handleSpotClick('nose', e)}
+              aria-label={`Boop ${petName}'s nose`}
+              title="Boop nose"
+              className="absolute top-[41%] left-[40%] w-[20%] h-[12%] rounded-full cursor-pointer bg-transparent focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-[#F4715E] flex items-center justify-center"
+            >
+              {showTickleCues && (
+                <span className="w-5 h-5 rounded-full bg-[#F4715E]/90 border-2 border-[#2D231E] animate-spot-twinkle shadow-sm" />
+              )}
+            </button>
+
+            {/* Belly spot */}
+            <button
+              type="button"
+              data-testid="tickle-spot-belly"
+              onClick={(e) => handleSpotClick('belly', e)}
+              aria-label={`Tickle ${petName}'s tummy`}
+              title="Tickle belly"
+              className="absolute top-[55%] left-[30%] w-[40%] h-[23%] rounded-full cursor-pointer bg-transparent focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-[#2BA89E] flex items-center justify-center"
+            >
+              {showTickleCues && (
+                <span className="w-6 h-6 rounded-full bg-[#7BE3D9]/90 border-2 border-[#2D231E] animate-spot-twinkle shadow-sm" />
+              )}
+            </button>
+
+            {/* Paws / Feet spot */}
+            <button
+              type="button"
+              data-testid="tickle-spot-paws"
+              onClick={(e) => handleSpotClick('paws', e)}
+              aria-label={`Tickle ${petName}'s paws`}
+              title="Tickle paws"
+              className="absolute top-[78%] left-[26%] w-[48%] h-[14%] rounded-full cursor-pointer bg-transparent focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-[#7E6BC4] flex items-center justify-around"
+            >
+              {showTickleCues && (
+                <>
+                  <span className="w-5 h-5 rounded-full bg-[#CBB9FF]/90 border-2 border-[#2D231E] animate-spot-twinkle shadow-sm" />
+                  <span className="w-5 h-5 rounded-full bg-[#CBB9FF]/90 border-2 border-[#2D231E] animate-spot-twinkle shadow-sm" />
+                </>
+              )}
+            </button>
+          </>
+        )}
+      </div>
+    </div>
+  );
+};

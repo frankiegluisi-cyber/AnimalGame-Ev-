@@ -1,0 +1,6 @@
+{
+  "name": "Pip — Evie's Virtual Pet",
+  "description": "An interactive Talking Angela-style virtual pet companion game for Evie with animated care play, mini-games, dress-up, and playful voice chat.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
