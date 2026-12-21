@@ -9,6 +9,7 @@ import {
   type SnackItem,
 } from './game/petEngine';
 import {
+  computeExpressiveProsody,
   estimateSpeechWatchdogMs,
   evaluateGentleNudge,
   generateLocalReply,
@@ -24,12 +25,15 @@ import {
   NUDGE_FEED_MIN_MS,
   pickRandomNudgeIntervalMs,
   selectBestWarmEnglishVoice,
+  splitSpeechIntoPhrases,
   type ActiveMode,
   type CompanionCue,
   type DancePadId,
   type GentleNudgeKind,
+  type SpeechMood,
   type TickleSpotId,
 } from './game/localCompanion';
+import { pcmStreamPlayer } from './game/pcmStreamPlayer';
 import { soundFx } from './game/soundFx';
 import {
   PipCharacterRig,
@@ -61,6 +65,12 @@ const SAVE_STORAGE_KEY = 'evie_pip_virtual_pet_save_v1';
 const SILENCE_DEBOUNCE_MS = 950;
 const SPEECH_POST_CANCEL_DELAY_MS = 20;
 const RESUME_LISTENING_COOLDOWN_MS = 200;
+const MAX_SPEECH_QUICK_RETRIES = 3;
+const SPEECH_NO_SPEECH_BACKOFF_MS = [260, 700, 1500, 4500] as const;
+const SPEECH_NETWORK_BACKOFF_MS = [450, 1200, 2600] as const;
+// Optional Gemini server TTS hook (voice: 'Puck' via pcmStreamPlayer) — off by default so local replies stay instant
+const ENABLE_OPTIONAL_SERVER_TTS =
+  import.meta.env.VITE_ENABLE_SERVER_TTS === 'true';
 
 interface FlyingCoinPop {
   id: number;
@@ -294,6 +304,11 @@ export default function App() {
   const speechWatchdogRef = useRef<number | null>(null);
   const resumeListenTimerRef = useRef<number | null>(null);
   const cachedVoicesRef = useRef<SpeechSynthesisVoice[]>([]);
+  const transientSpeechRetriesRef = useRef(0);
+  const lastSpeechErrorRef = useRef<string | null>(null);
+  const speechPausedForNetworkRef = useRef(false);
+  const speechTurnTokenRef = useRef(0);
+  const serverTtsAbortRef = useRef<AbortController | null>(null);
 
   const coinIdRef = useRef(1);
   const foamIdRef = useRef(1);
@@ -530,7 +545,7 @@ export default function App() {
   }, []);
 
   const speakPipLine = useCallback(
-    (text: string) => {
+    (text: string, mood: SpeechMood | PetEmotion = 'happy') => {
       const cleaned = text.trim();
       if (!cleaned) return;
 
@@ -545,7 +560,13 @@ export default function App() {
         window.clearTimeout(speechWatchdogRef.current);
         speechWatchdogRef.current = null;
       }
+      if (serverTtsAbortRef.current) {
+        serverTtsAbortRef.current.abort();
+        serverTtsAbortRef.current = null;
+      }
+      pcmStreamPlayer.stop();
 
+      const turnToken = ++speechTurnTokenRef.current;
       setSpeechText(cleaned);
 
       if (
@@ -575,7 +596,7 @@ export default function App() {
 
       let finished = false;
       const finishSpeaking = () => {
-        if (finished) return;
+        if (finished || turnToken !== speechTurnTokenRef.current) return;
         finished = true;
         if (speechWatchdogRef.current !== null) {
           window.clearTimeout(speechWatchdogRef.current);
@@ -592,46 +613,147 @@ export default function App() {
           setVoiceStatus('unavailable');
           return;
         }
-        if (gameStateRef.current === 'playing' && !showRenameRef.current) {
+        if (
+          gameStateRef.current === 'playing' &&
+          !showRenameRef.current &&
+          !speechPausedForNetworkRef.current
+        ) {
           scheduleResumeListening(RESUME_LISTENING_COOLDOWN_MS);
         }
       };
 
-      // Mandatory 20ms post-cancel delay so Chrome never drops utterances
-      speechStartDelayRef.current = window.setTimeout(() => {
-        speechStartDelayRef.current = null;
-        if (mutedRef.current || gameStateRef.current !== 'playing') {
+      const speakWithBrowserSynthesis = () => {
+        if (
+          finished ||
+          turnToken !== speechTurnTokenRef.current ||
+          mutedRef.current ||
+          gameStateRef.current !== 'playing'
+        ) {
           finishSpeaking();
           return;
         }
 
         try {
-          const utterance = new SpeechSynthesisUtterance(cleaned);
           const availableVoices =
             cachedVoicesRef.current.length > 0
               ? cachedVoicesRef.current
               : window.speechSynthesis.getVoices();
           const bestVoice = selectBestWarmEnglishVoice(availableVoices);
-          if (bestVoice) {
-            utterance.voice = bestVoice;
-            utterance.lang = bestVoice.lang;
-          } else {
-            utterance.lang = 'en-US';
-          }
-          // Whimsical, musical toddler-friendly cadence (pitch 1.18-1.26, rate 0.93-0.98)
-          utterance.pitch = 1.22;
-          utterance.rate = 0.95;
-          utterance.onend = finishSpeaking;
-          utterance.onerror = finishSpeaking;
+          const phrases = splitSpeechIntoPhrases(cleaned);
 
-          window.speechSynthesis.speak(utterance);
+          if (phrases.length === 0) {
+            finishSpeaking();
+            return;
+          }
+
           speechWatchdogRef.current = window.setTimeout(
             finishSpeaking,
-            estimateSpeechWatchdogMs(cleaned)
+            estimateSpeechWatchdogMs(cleaned) + (phrases.length - 1) * 450
           );
+
+          const speakPhraseAt = (index: number) => {
+            if (
+              finished ||
+              turnToken !== speechTurnTokenRef.current ||
+              mutedRef.current ||
+              gameStateRef.current !== 'playing'
+            ) {
+              finishSpeaking();
+              return;
+            }
+
+            const utterance = new SpeechSynthesisUtterance(phrases[index]);
+            if (bestVoice) {
+              try {
+                utterance.voice = bestVoice;
+              } catch {
+                // Fall back to default voice if browser handle became stale
+              }
+              utterance.lang = bestVoice.lang || 'en-US';
+            } else {
+              utterance.lang = 'en-US';
+            }
+
+            // Dynamic emotion-based prosody with subtle +/- 0.03 micro-variation
+            const prosody = computeExpressiveProsody(mood);
+            utterance.pitch = prosody.pitch;
+            utterance.rate = prosody.rate;
+
+            utterance.onend = () => {
+              if (index + 1 < phrases.length) {
+                speakPhraseAt(index + 1);
+              } else {
+                finishSpeaking();
+              }
+            };
+            utterance.onerror = finishSpeaking;
+
+            window.speechSynthesis.speak(utterance);
+          };
+
+          speakPhraseAt(0);
         } catch {
           finishSpeaking();
         }
+      };
+
+      // Optional server Gemini TTS hook (voice: 'Puck' via pcmStreamPlayer) — off by default
+      if (ENABLE_OPTIONAL_SERVER_TTS) {
+        const controller = new AbortController();
+        serverTtsAbortRef.current = controller;
+        const fallbackTimer = window.setTimeout(() => controller.abort(), 1600);
+
+        fetch('/api/pet/tts', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text: cleaned, emotion: mood, voice: 'Puck' }),
+          signal: controller.signal,
+        })
+          .then(async (res) => {
+            window.clearTimeout(fallbackTimer);
+            if (!res.ok) throw new Error('server_tts_unavailable');
+            const data = (await res.json()) as {
+              audioBase64?: string;
+              mimeType?: string;
+              fallback?: string;
+            };
+            if (!data.audioBase64 || data.fallback) {
+              throw new Error('server_tts_fallback');
+            }
+            if (turnToken !== speechTurnTokenRef.current || mutedRef.current) {
+              finishSpeaking();
+              return;
+            }
+            if ((data.mimeType || '').includes('pcm')) {
+              pcmStreamPlayer.beginStream({ onEnd: finishSpeaking });
+              pcmStreamPlayer.pushBase64Pcm(data.audioBase64);
+              if (!pcmStreamPlayer.finishStream()) {
+                speakWithBrowserSynthesis();
+              }
+            } else {
+              const audio = new Audio(
+                `data:${data.mimeType || 'audio/wav'};base64,${data.audioBase64}`
+              );
+              audio.onended = finishSpeaking;
+              audio.onerror = () => speakWithBrowserSynthesis();
+              speechWatchdogRef.current = window.setTimeout(
+                finishSpeaking,
+                estimateSpeechWatchdogMs(cleaned)
+              );
+              await audio.play();
+            }
+          })
+          .catch(() => {
+            window.clearTimeout(fallbackTimer);
+            speakWithBrowserSynthesis();
+          });
+        return;
+      }
+
+      // Mandatory 20ms post-cancel yield so Chrome never drops utterances
+      speechStartDelayRef.current = window.setTimeout(() => {
+        speechStartDelayRef.current = null;
+        speakWithBrowserSynthesis();
       }, SPEECH_POST_CANCEL_DELAY_MS);
     },
     [pauseListeningImmediately, scheduleResumeListening]
@@ -662,7 +784,7 @@ export default function App() {
 
       const center = getPipScreenCenter();
       awardCoins(2, center.x, center.y - 30);
-      speakPipLine(reply.text);
+      speakPipLine(reply.text, reply.emotion);
     },
     [pauseListeningImmediately, triggerCue, awardCoins, speakPipLine]
   );
@@ -672,7 +794,8 @@ export default function App() {
       gameStateRef.current !== 'playing' ||
       mutedRef.current ||
       showRenameRef.current ||
-      isPipSpeakingRef.current
+      isPipSpeakingRef.current ||
+      speechPausedForNetworkRef.current
     ) {
       return;
     }
@@ -703,8 +826,10 @@ export default function App() {
       recognition.onresult = (event: BrowserSpeechRecognitionEvent) => {
         if (isPipSpeakingRef.current) return;
 
+        // Loop from event.resultIndex so stale finalized phrases are never re-read
+        const startIdx = Math.max(0, event.resultIndex ?? 0);
         let combined = '';
-        for (let i = 0; i < event.results.length; i += 1) {
+        for (let i = startIdx; i < event.results.length; i += 1) {
           const res = event.results[i];
           if (res && res[0] && res[0].transcript) {
             combined += `${res[0].transcript} `;
@@ -712,6 +837,11 @@ export default function App() {
         }
         const trimmed = combined.trim();
         if (!trimmed) return;
+
+        // Successful speech result clears transient error backoff state
+        transientSpeechRetriesRef.current = 0;
+        lastSpeechErrorRef.current = null;
+        speechPausedForNetworkRef.current = false;
 
         pendingTranscriptRef.current = trimmed;
         if (silenceTimerRef.current !== null) {
@@ -738,6 +868,24 @@ export default function App() {
           pauseListeningImmediately();
           setVoiceStatus('unavailable');
           setVoiceNotice('Mic Off');
+          return;
+        }
+
+        if (err === 'network' || err === 'no-speech') {
+          lastSpeechErrorRef.current = err;
+          transientSpeechRetriesRef.current = Math.min(
+            MAX_SPEECH_QUICK_RETRIES + 2,
+            transientSpeechRetriesRef.current + 1
+          );
+          if (
+            err === 'network' &&
+            transientSpeechRetriesRef.current > MAX_SPEECH_QUICK_RETRIES
+          ) {
+            // Pause cleanly after 3 quick network retries instead of infinite tight looping
+            speechPausedForNetworkRef.current = true;
+            setVoiceStatus('unavailable');
+            setVoiceNotice('Tap & Play');
+          }
         }
       };
 
@@ -749,10 +897,20 @@ export default function App() {
           !isPipSpeakingRef.current &&
           !voiceUnavailableRef.current &&
           !mutedRef.current &&
+          !speechPausedForNetworkRef.current &&
           gameStateRef.current === 'playing' &&
           !showRenameRef.current
         ) {
-          scheduleResumeListening(260);
+          const retries = transientSpeechRetriesRef.current;
+          let delayMs = 260;
+          if (lastSpeechErrorRef.current === 'network' && retries > 0) {
+            const idx = Math.min(retries - 1, SPEECH_NETWORK_BACKOFF_MS.length - 1);
+            delayMs = SPEECH_NETWORK_BACKOFF_MS[idx];
+          } else if (lastSpeechErrorRef.current === 'no-speech' && retries > 0) {
+            const idx = Math.min(retries - 1, SPEECH_NO_SPEECH_BACKOFF_MS.length - 1);
+            delayMs = SPEECH_NO_SPEECH_BACKOFF_MS[idx];
+          }
+          scheduleResumeListening(delayMs);
         }
       };
 
@@ -774,8 +932,14 @@ export default function App() {
   startHandsFreeListeningRef.current = startHandsFreeListening;
 
   const stopAllVoiceAndAudio = useCallback(() => {
+    speechTurnTokenRef.current += 1;
     clearVoiceTimers();
     pauseListeningImmediately();
+    if (serverTtsAbortRef.current) {
+      serverTtsAbortRef.current.abort();
+      serverTtsAbortRef.current = null;
+    }
+    pcmStreamPlayer.stop();
     soundFx.stopWaterLoop();
     isPipSpeakingRef.current = false;
     setIsSpeaking(false);
@@ -854,7 +1018,7 @@ export default function App() {
         );
         soundFx.playTummyRumble();
         triggerCue('eat', 'hungry');
-        speakPipLine(getGentleNudgeLine('hungry'));
+        speakPipLine(getGentleNudgeLine('hungry'), 'curious');
       } else {
         bathNudgeIntervalRef.current = pickRandomNudgeIntervalMs(
           NUDGE_BATH_MIN_MS,
@@ -862,7 +1026,7 @@ export default function App() {
         );
         soundFx.playDustPuff();
         triggerCue('dust_puff', 'silly');
-        speakPipLine(getGentleNudgeLine('bath'));
+        speakPipLine(getGentleNudgeLine('bath'), 'silly');
       }
     }, 3000);
 
@@ -874,6 +1038,9 @@ export default function App() {
     soundFx.unlock();
     soundFx.playCelebrate();
     voiceUnavailableRef.current = !getSpeechRecognitionCtor();
+    transientSpeechRetriesRef.current = 0;
+    lastSpeechErrorRef.current = null;
+    speechPausedForNetworkRef.current = false;
     const now = Date.now();
     lastFedAtRef.current = now;
     lastBathedAtRef.current = now;
@@ -950,6 +1117,13 @@ export default function App() {
       soundFx.unlock();
       soundFx.playSoftClick();
       dismissGuide();
+      // Gently re-arm listening if paused after a transient network drop
+      if (speechPausedForNetworkRef.current && !mutedRef.current && !voiceUnavailableRef.current) {
+        transientSpeechRetriesRef.current = 0;
+        lastSpeechErrorRef.current = null;
+        speechPausedForNetworkRef.current = false;
+        scheduleResumeListening(200);
+      }
       setActiveMode(mode);
       setIsFoodHovering(false);
       setIsToyHovering(false);
@@ -1000,7 +1174,7 @@ export default function App() {
         }
       }
     },
-    [triggerCue, dismissGuide, showGuideOnce]
+    [triggerCue, dismissGuide, showGuideOnce, scheduleResumeListening]
   );
 
   const handlePlayTabChange = useCallback(
@@ -1047,7 +1221,10 @@ export default function App() {
 
       triggerCue(isIceCream ? 'chilly_shiver' : 'eat', isIceCream ? 'excited' : 'happy');
       awardCoins(10, x, y);
-      speakPipLine(getFeedReaction(snack.name));
+      speakPipLine(
+        getFeedReaction(snack.name),
+        isIceCream ? 'silly' : snack.id === 'warm_milk' ? 'cozy' : 'yummy'
+      );
     },
     [dismissGuide, triggerCue, awardCoins, speakPipLine]
   );
@@ -1198,7 +1375,7 @@ export default function App() {
         triggerCue('rainbow_celebrate', 'excited');
         const center = getPipScreenCenter();
         awardCoins(15, center.x, center.y - 20);
-        speakPipLine('Squeaky-clean and sparkly-bright! Yay!');
+        speakPipLine('Squeaky-clean and sparkly-bright! Yay!', 'celebrate');
       }
     }, 280);
 
@@ -1305,11 +1482,14 @@ export default function App() {
         soundFx.playCelebrate();
         triggerCue('rainbow_celebrate', 'excited');
         awardCoins(10, clientX, Math.max(96, clientY - 40));
-        speakPipLine(getTickleComboLine(comboIdx));
+        speakPipLine(getTickleComboLine(comboIdx), 'celebrate');
       } else {
         setTickleProgress(nextCount);
         triggerCue(reaction.cue, reaction.emotion);
-        speakPipLine(reaction.spoken);
+        speakPipLine(
+          reaction.spoken,
+          spot === 'head' ? 'gentle' : spot === 'belly' ? 'giggle' : reaction.emotion
+        );
       }
     },
     [tickleProgress, dismissGuide, awardCoins, triggerCue, speakPipLine]
@@ -1333,7 +1513,7 @@ export default function App() {
         soundFx.playCelebrate();
         triggerCue('rainbow_celebrate', 'excited');
         awardCoins(15, x, Math.max(96, y - 44));
-        speakPipLine('Hip-hip-hooray! You matched every sparkly shape!');
+        speakPipLine('Hip-hip-hooray! You matched every sparkly shape!', 'celebrate');
       } else {
         soundFx.playSparkleChime();
         triggerCue('jump_happy', 'excited');
@@ -1363,7 +1543,7 @@ export default function App() {
 
       triggerCue('toy_flip', 'excited');
       awardCoins(8, x, y);
-      speakPipLine(`Boing-a-boing! Catch the ${toy.name.toLowerCase()}!`);
+      speakPipLine(`Boing-a-boing! Catch the ${toy.name.toLowerCase()}!`, 'excited');
     },
     [dismissGuide, triggerCue, awardCoins, speakPipLine]
   );
@@ -1391,7 +1571,7 @@ export default function App() {
 
       triggerCue('jump_happy', 'excited');
       awardCoins(10, x, y);
-      speakPipLine(getDressUpReaction(item.name));
+      speakPipLine(getDressUpReaction(item.name), 'playful');
     },
     [dismissGuide, triggerCue, awardCoins, speakPipLine]
   );
@@ -1414,7 +1594,7 @@ export default function App() {
 
       triggerCue(reaction.cue, reaction.emotion);
       awardCoins(5, x, y);
-      speakPipLine(reaction.spoken);
+      speakPipLine(reaction.spoken, reaction.emotion);
     },
     [dismissGuide, triggerCue, awardCoins, speakPipLine]
   );
@@ -1666,7 +1846,7 @@ export default function App() {
             setShowRename(false);
             soundFx.playCelebrate();
             triggerCue('jump_happy', 'excited');
-            speakPipLine(`Yay! I love my name ${newName}! Let us play!`);
+            speakPipLine(`Yay! I love my name ${newName}! Let us play!`, 'excited');
           }}
           onClose={() => setShowRename(false)}
         />

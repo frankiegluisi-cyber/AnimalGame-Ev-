@@ -381,38 +381,171 @@ export function getGentleNudgeLine(kind: GentleNudgeKind): string {
     : pickRotating(BATH_NUDGE_LINES);
 }
 
+export type SpeechMood =
+  | 'excited'
+  | 'celebrate'
+  | 'giggle'
+  | 'happy'
+  | 'playful'
+  | 'yummy'
+  | 'silly'
+  | 'gentle'
+  | 'cozy'
+  | 'curious';
+
+export interface SpeechProsody {
+  pitch: number;
+  rate: number;
+}
+
+const MODERN_EXPRESSIVE_VOICE_RE =
+  /natural|neural|enhanced|premium|aria|jenny|ava|emma|samantha|karen|moira|tessa|libby/i;
+const LEGACY_GOOGLE_US_RE = /google us english/i;
+const SECONDARY_EN_LOCALES = ['en-gb', 'en-au', 'en-ca'];
+
 /**
- * Picks the warmest, brightest, most expressive English SpeechSynthesisVoice available.
- * Prefers Google US English, Samantha, Aria, Karen, and natural female voices.
+ * Picks the warmest, most expressive English SpeechSynthesisVoice available.
+ * Ranking order:
+ * 1. Modern expressive English voices (en-US first, then en-GB/en-AU/en-CA, then other en-*).
+ * 2. Standard en-US (then other en-*) local/system voices.
+ * 3. Legacy "Google US English" only as a fallback if none of the above exist.
  */
 export function selectBestWarmEnglishVoice(
   voices: readonly SpeechSynthesisVoice[]
 ): SpeechSynthesisVoice | null {
   if (!voices || voices.length === 0) return null;
+
   const english = voices.filter((v) =>
-    v.lang.toLowerCase().startsWith('en')
+    (v.lang || '').toLowerCase().startsWith('en')
   );
   const pool = english.length > 0 ? english : voices;
 
-  const preferredPatterns = [
-    /google us english/i,
-    /samantha/i,
-    /aria/i,
-    /karen/i,
-    /jenny/i,
-    /moira/i,
-    /tessa/i,
-    /natural/i,
-    /enhanced/i,
-    /female/i,
-  ];
+  const isEnUs = (v: SpeechSynthesisVoice) =>
+    (v.lang || '').toLowerCase().startsWith('en-us');
+  const isSecondaryEn = (v: SpeechSynthesisVoice) => {
+    const lang = (v.lang || '').toLowerCase();
+    return SECONDARY_EN_LOCALES.some((prefix) => lang.startsWith(prefix));
+  };
+  const isModernExpressive = (v: SpeechSynthesisVoice) =>
+    MODERN_EXPRESSIVE_VOICE_RE.test(v.name || '');
+  const isLegacyGoogleUs = (v: SpeechSynthesisVoice) =>
+    LEGACY_GOOGLE_US_RE.test(v.name || '');
 
-  for (const pattern of preferredPatterns) {
-    const match = pool.find((v) => pattern.test(v.name));
-    if (match) return match;
+  // Tier 1: Modern expressive voices (en-US -> en-GB/AU/CA -> any English)
+  const expressivePool = pool.filter(
+    (v) => isModernExpressive(v) && !isLegacyGoogleUs(v)
+  );
+  if (expressivePool.length > 0) {
+    return (
+      expressivePool.find(isEnUs) ??
+      expressivePool.find(isSecondaryEn) ??
+      expressivePool[0]
+    );
   }
 
+  // Tier 2: Standard en-US (then other English) local/system voices (excluding legacy Google US)
+  const standardPool = pool.filter((v) => !isLegacyGoogleUs(v));
+  const enUsStandard = standardPool.filter(isEnUs);
+  if (enUsStandard.length > 0) {
+    return (
+      enUsStandard.find((v) => v.localService === true && v.default) ??
+      enUsStandard.find((v) => v.localService === true) ??
+      enUsStandard.find((v) => v.default) ??
+      enUsStandard[0]
+    );
+  }
+
+  const otherEnglishLocal = standardPool.filter(
+    (v) => (v.lang || '').toLowerCase().startsWith('en') && v.localService !== false
+  );
+  if (otherEnglishLocal.length > 0) {
+    return (
+      otherEnglishLocal.find(isSecondaryEn) ??
+      otherEnglishLocal.find((v) => v.default) ??
+      otherEnglishLocal[0]
+    );
+  }
+
+  // Tier 3: Legacy Google US English fallback only when Tiers 1 & 2 are unavailable
+  const legacyGoogle = pool.find(isLegacyGoogleUs);
+  if (legacyGoogle) return legacyGoogle;
+
   return pool.find((v) => v.default) ?? pool[0] ?? null;
+}
+
+/**
+ * Computes lively, toddler-friendly pitch & rate prosody from emotion/mood
+ * with subtle +/- 0.03 micro-variation so repeated lines never sound robotic.
+ */
+export function computeExpressiveProsody(
+  mood: SpeechMood | PetEmotion = 'happy',
+  rng: () => number = Math.random
+): SpeechProsody {
+  const jitter = (amplitude: number) => {
+    const unit = Math.max(0, Math.min(1, rng())) * 2 - 1; // -1..+1
+    return unit * amplitude;
+  };
+  const round3 = (n: number) => Math.round(n * 1000) / 1000;
+
+  switch (mood) {
+    case 'excited':
+    case 'celebrate':
+    case 'giggle':
+      return {
+        pitch: round3(1.25 + jitter(0.03)), // 1.22–1.28
+        rate: round3(1.025 + jitter(0.025)), // 1.00–1.05
+      };
+    case 'yummy':
+    case 'silly':
+    case 'hungry':
+      return {
+        pitch: round3(1.2 + jitter(0.03)), // 1.17–1.23 (within 1.16–1.24)
+        rate: round3(0.95 + jitter(0.03)), // 0.92–0.98
+      };
+    case 'gentle':
+    case 'cozy':
+    case 'curious':
+    case 'sleepy':
+      return {
+        pitch: round3(1.075 + jitter(0.025)), // 1.05–1.10
+        rate: round3(0.905 + jitter(0.025)), // 0.88–0.93
+      };
+    case 'happy':
+    case 'playful':
+    default:
+      return {
+        pitch: round3(1.15 + jitter(0.03)), // 1.12–1.18
+        rate: round3(0.975 + jitter(0.025)), // 0.95–1.00
+      };
+  }
+}
+
+/**
+ * Breaks long multi-sentence replies naturally on sentence punctuation so browser TTS
+ * breathes between sentences, while keeping short replies as one snappy utterance.
+ */
+export function splitSpeechIntoPhrases(text: string): string[] {
+  const cleaned = text.trim();
+  if (!cleaned) return [];
+  if (cleaned.length <= 68) return [cleaned];
+
+  const sentences = cleaned
+    .split(/(?<=[.!?])\s+/)
+    .map((part) => part.trim())
+    .filter(Boolean);
+
+  if (sentences.length <= 1) return [cleaned];
+
+  // Merge ultra-short trailing/leading exclamations (< 12 chars) if more than 2 parts
+  const chunks: string[] = [];
+  for (const sentence of sentences) {
+    if (chunks.length > 0 && sentence.length < 12) {
+      chunks[chunks.length - 1] = `${chunks[chunks.length - 1]} ${sentence}`;
+    } else {
+      chunks.push(sentence);
+    }
+  }
+  return chunks;
 }
 
 /**

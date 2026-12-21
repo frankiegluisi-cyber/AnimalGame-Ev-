@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  computeExpressiveProsody,
   estimateSpeechWatchdogMs,
   evaluateGentleNudge,
   generateLocalReply,
@@ -17,6 +18,7 @@ import {
   NUDGE_FEED_MIN_MS,
   pickRandomNudgeIntervalMs,
   selectBestWarmEnglishVoice,
+  splitSpeechIntoPhrases,
 } from './localCompanion.ts';
 
 const healthyMeters = { hunger: 80, happiness: 80, energy: 80, hygiene: 80 };
@@ -78,16 +80,82 @@ test('getFeedReaction, getDressUpReaction, Dance Party, voice selection, and wat
   assert.equal(getDancePartyReaction('toot').cue, 'dance_toot');
 
   const mockVoices = [
-    { name: 'Boring Robot', lang: 'en-US', default: true },
-    { name: 'Samantha', lang: 'en-US', default: false },
-    { name: 'Google US English', lang: 'en-US', default: false },
+    { name: 'Boring Robot', lang: 'en-US', default: true, localService: true },
+    { name: 'Samantha', lang: 'en-US', default: false, localService: true },
+    { name: 'Google US English', lang: 'en-US', default: false, localService: false },
   ] as unknown as SpeechSynthesisVoice[];
-  assert.equal(selectBestWarmEnglishVoice(mockVoices)?.name, 'Google US English');
+  assert.equal(selectBestWarmEnglishVoice(mockVoices)?.name, 'Samantha');
 
   const shortWatchdog = estimateSpeechWatchdogMs('Hi!');
   const longWatchdog = estimateSpeechWatchdogMs('One two three four five six seven eight nine ten eleven twelve');
   assert.ok(shortWatchdog >= 1800 && shortWatchdog <= 9500);
   assert.ok(longWatchdog > shortWatchdog && longWatchdog <= 9500);
+});
+
+test('selectBestWarmEnglishVoice ranks modern expressive voices over legacy Google US English and handles empty arrays', () => {
+  // Empty array safety
+  assert.equal(selectBestWarmEnglishVoice([]), null);
+
+  // Modern expressive en-US beats en-GB expressive and legacy Google US English
+  const expressiveVoices = [
+    { name: 'Google US English', lang: 'en-US', default: true, localService: false },
+    { name: 'Microsoft Libby Online (Natural)', lang: 'en-GB', default: false, localService: false },
+    { name: 'Microsoft Aria Online (Natural)', lang: 'en-US', default: false, localService: false },
+  ] as unknown as SpeechSynthesisVoice[];
+  assert.equal(
+    selectBestWarmEnglishVoice(expressiveVoices)?.name,
+    'Microsoft Aria Online (Natural)'
+  );
+
+  // Modern en-GB / en-AU expressive beats standard en-US and legacy Google US English
+  const secondaryExpressive = [
+    { name: 'Google US English', lang: 'en-US', default: false, localService: false },
+    { name: 'Alex', lang: 'en-US', default: true, localService: true },
+    { name: 'Karen (Enhanced)', lang: 'en-AU', default: false, localService: true },
+  ] as unknown as SpeechSynthesisVoice[];
+  assert.equal(
+    selectBestWarmEnglishVoice(secondaryExpressive)?.name,
+    'Karen (Enhanced)'
+  );
+
+  // Standard en-US local/system voice beats legacy Google US English when no expressive voices exist
+  const standardVsLegacy = [
+    { name: 'Google US English', lang: 'en-US', default: false, localService: false },
+    { name: 'System Voice', lang: 'en-US', default: true, localService: true },
+  ] as unknown as SpeechSynthesisVoice[];
+  assert.equal(selectBestWarmEnglishVoice(standardVsLegacy)?.name, 'System Voice');
+
+  // Legacy Google US English is still used when nothing better exists
+  const legacyOnly = [
+    { name: 'Google US English', lang: 'en-US', default: true, localService: false },
+  ] as unknown as SpeechSynthesisVoice[];
+  assert.equal(selectBestWarmEnglishVoice(legacyOnly)?.name, 'Google US English');
+});
+
+test('computeExpressiveProsody maps emotions into target ranges with micro-variation and splitSpeechIntoPhrases chunks long lines', () => {
+  const excitedLow = computeExpressiveProsody('excited', () => 0);
+  const excitedHigh = computeExpressiveProsody('celebrate', () => 1);
+  assert.ok(excitedLow.pitch >= 1.22 && excitedHigh.pitch <= 1.28);
+  assert.ok(excitedLow.rate >= 1.0 && excitedHigh.rate <= 1.05);
+  assert.notEqual(excitedLow.pitch, excitedHigh.pitch);
+
+  const happyMid = computeExpressiveProsody('happy', () => 0.5);
+  assert.ok(happyMid.pitch >= 1.12 && happyMid.pitch <= 1.18);
+  assert.ok(happyMid.rate >= 0.95 && happyMid.rate <= 1.0);
+
+  const sillyMid = computeExpressiveProsody('silly', () => 0.5);
+  assert.ok(sillyMid.pitch >= 1.16 && sillyMid.pitch <= 1.24);
+  assert.ok(sillyMid.rate >= 0.92 && sillyMid.rate <= 0.98);
+
+  const gentleMid = computeExpressiveProsody('gentle', () => 0.5);
+  assert.ok(gentleMid.pitch >= 1.05 && gentleMid.pitch <= 1.1);
+  assert.ok(gentleMid.rate >= 0.88 && gentleMid.rate <= 0.93);
+
+  assert.deepEqual(splitSpeechIntoPhrases('Boop-a-doop!'), ['Boop-a-doop!']);
+  const longParts = splitSpeechIntoPhrases(
+    'Rainbow giggle-splosion! Hee-hee-hee, you are the absolute best tickle superstar ever! Let us play!'
+  );
+  assert.ok(longParts.length >= 2);
 });
 
 test('evaluateGentleNudge respects randomized feed/bath intervals, idle check, and 35s cooldown', () => {
