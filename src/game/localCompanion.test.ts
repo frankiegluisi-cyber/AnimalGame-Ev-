@@ -107,15 +107,27 @@ test('selectBestWarmEnglishVoice ranks modern expressive voices over legacy Goog
     'Microsoft Aria Online (Natural)'
   );
 
-  // Modern en-GB / en-AU expressive beats standard en-US and legacy Google US English
+  // Modern en-GB / en-AU / en-CA expressive beats standard en-US and legacy Google US English
   const secondaryExpressive = [
     { name: 'Google US English', lang: 'en-US', default: false, localService: false },
     { name: 'Alex', lang: 'en-US', default: true, localService: true },
+    { name: 'Emma', lang: 'en-CA', default: false, localService: true },
     { name: 'Karen (Enhanced)', lang: 'en-AU', default: false, localService: true },
+    { name: 'Libby Neural', lang: 'en-GB', default: false, localService: false },
   ] as unknown as SpeechSynthesisVoice[];
   assert.equal(
     selectBestWarmEnglishVoice(secondaryExpressive)?.name,
-    'Karen (Enhanced)'
+    'Libby Neural'
+  );
+
+  // Handles underscore locale tags (e.g. en_US on Android WebView) cleanly
+  const underscoreLocaleVoices = [
+    { name: 'Google US English', lang: 'en_US', default: true, localService: false },
+    { name: 'Ava (Premium)', lang: 'en_US', default: false, localService: true },
+  ] as unknown as SpeechSynthesisVoice[];
+  assert.equal(
+    selectBestWarmEnglishVoice(underscoreLocaleVoices)?.name,
+    'Ava (Premium)'
   );
 
   // Standard en-US local/system voice beats legacy Google US English when no expressive voices exist
@@ -135,21 +147,31 @@ test('selectBestWarmEnglishVoice ranks modern expressive voices over legacy Goog
 test('computeExpressiveProsody maps emotions into target ranges with micro-variation and splitSpeechIntoPhrases chunks long lines', () => {
   const excitedLow = computeExpressiveProsody('excited', () => 0);
   const excitedHigh = computeExpressiveProsody('celebrate', () => 1);
+  const giggleMid = computeExpressiveProsody('giggle', () => 0.5);
   assert.ok(excitedLow.pitch >= 1.22 && excitedHigh.pitch <= 1.28);
   assert.ok(excitedLow.rate >= 1.0 && excitedHigh.rate <= 1.05);
+  assert.ok(giggleMid.pitch >= 1.22 && giggleMid.pitch <= 1.28);
   assert.notEqual(excitedLow.pitch, excitedHigh.pitch);
 
-  const happyMid = computeExpressiveProsody('happy', () => 0.5);
-  assert.ok(happyMid.pitch >= 1.12 && happyMid.pitch <= 1.18);
-  assert.ok(happyMid.rate >= 0.95 && happyMid.rate <= 1.0);
+  const happyLow = computeExpressiveProsody('happy', () => 0);
+  const playfulHigh = computeExpressiveProsody('playful', () => 1);
+  assert.ok(happyLow.pitch >= 1.12 && playfulHigh.pitch <= 1.18);
+  assert.ok(happyLow.rate >= 0.95 && playfulHigh.rate <= 1.0);
+  assert.notEqual(happyLow.pitch, playfulHigh.pitch);
 
-  const sillyMid = computeExpressiveProsody('silly', () => 0.5);
-  assert.ok(sillyMid.pitch >= 1.16 && sillyMid.pitch <= 1.24);
-  assert.ok(sillyMid.rate >= 0.92 && sillyMid.rate <= 0.98);
+  const yummyLow = computeExpressiveProsody('yummy', () => 0);
+  const sillyHigh = computeExpressiveProsody('silly', () => 1);
+  assert.ok(yummyLow.pitch >= 1.16 && sillyHigh.pitch <= 1.24);
+  assert.ok(yummyLow.rate >= 0.92 && sillyHigh.rate <= 0.98);
+  assert.notEqual(yummyLow.pitch, sillyHigh.pitch);
 
-  const gentleMid = computeExpressiveProsody('gentle', () => 0.5);
-  assert.ok(gentleMid.pitch >= 1.05 && gentleMid.pitch <= 1.1);
-  assert.ok(gentleMid.rate >= 0.88 && gentleMid.rate <= 0.93);
+  const gentleLow = computeExpressiveProsody('gentle', () => 0);
+  const cozyHigh = computeExpressiveProsody('cozy', () => 1);
+  const curiousMid = computeExpressiveProsody('curious', () => 0.5);
+  assert.ok(gentleLow.pitch >= 1.05 && cozyHigh.pitch <= 1.1);
+  assert.ok(gentleLow.rate >= 0.88 && cozyHigh.rate <= 0.93);
+  assert.ok(curiousMid.pitch >= 1.05 && curiousMid.pitch <= 1.1);
+  assert.notEqual(gentleLow.pitch, cozyHigh.pitch);
 
   assert.deepEqual(splitSpeechIntoPhrases('Boop-a-doop!'), ['Boop-a-doop!']);
   const longParts = splitSpeechIntoPhrases(

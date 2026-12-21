@@ -415,30 +415,33 @@ export function selectBestWarmEnglishVoice(
 ): SpeechSynthesisVoice | null {
   if (!voices || voices.length === 0) return null;
 
-  const english = voices.filter((v) =>
-    (v.lang || '').toLowerCase().startsWith('en')
-  );
+  const normalizeLang = (v: SpeechSynthesisVoice) =>
+    (v.lang || '').toLowerCase().replace('_', '-');
+
+  const english = voices.filter((v) => normalizeLang(v).startsWith('en'));
   const pool = english.length > 0 ? english : voices;
 
-  const isEnUs = (v: SpeechSynthesisVoice) =>
-    (v.lang || '').toLowerCase().startsWith('en-us');
-  const isSecondaryEn = (v: SpeechSynthesisVoice) => {
-    const lang = (v.lang || '').toLowerCase();
-    return SECONDARY_EN_LOCALES.some((prefix) => lang.startsWith(prefix));
+  const isEnUs = (v: SpeechSynthesisVoice) => normalizeLang(v).startsWith('en-us');
+  const findBySecondaryLocale = (list: readonly SpeechSynthesisVoice[]) => {
+    for (const prefix of SECONDARY_EN_LOCALES) {
+      const match = list.find((v) => normalizeLang(v).startsWith(prefix));
+      if (match) return match;
+    }
+    return undefined;
   };
   const isModernExpressive = (v: SpeechSynthesisVoice) =>
     MODERN_EXPRESSIVE_VOICE_RE.test(v.name || '');
   const isLegacyGoogleUs = (v: SpeechSynthesisVoice) =>
     LEGACY_GOOGLE_US_RE.test(v.name || '');
 
-  // Tier 1: Modern expressive voices (en-US -> en-GB/AU/CA -> any English)
+  // Tier 1: Modern expressive voices (en-US -> en-GB/en-AU/en-CA -> any English)
   const expressivePool = pool.filter(
     (v) => isModernExpressive(v) && !isLegacyGoogleUs(v)
   );
   if (expressivePool.length > 0) {
     return (
       expressivePool.find(isEnUs) ??
-      expressivePool.find(isSecondaryEn) ??
+      findBySecondaryLocale(expressivePool) ??
       expressivePool[0]
     );
   }
@@ -456,11 +459,11 @@ export function selectBestWarmEnglishVoice(
   }
 
   const otherEnglishLocal = standardPool.filter(
-    (v) => (v.lang || '').toLowerCase().startsWith('en') && v.localService !== false
+    (v) => normalizeLang(v).startsWith('en') && v.localService !== false
   );
   if (otherEnglishLocal.length > 0) {
     return (
-      otherEnglishLocal.find(isSecondaryEn) ??
+      findBySecondaryLocale(otherEnglishLocal) ??
       otherEnglishLocal.find((v) => v.default) ??
       otherEnglishLocal[0]
     );

@@ -65,12 +65,11 @@ const SAVE_STORAGE_KEY = 'evie_pip_virtual_pet_save_v1';
 const SILENCE_DEBOUNCE_MS = 950;
 const SPEECH_POST_CANCEL_DELAY_MS = 20;
 const RESUME_LISTENING_COOLDOWN_MS = 200;
-const MAX_SPEECH_QUICK_RETRIES = 3;
-const SPEECH_NO_SPEECH_BACKOFF_MS = [260, 700, 1500, 4500] as const;
+const MAX_SPEECH_TRANSIENT_RETRIES = 3;
+const SPEECH_NO_SPEECH_BACKOFF_MS = [500, 1200, 2600] as const;
 const SPEECH_NETWORK_BACKOFF_MS = [450, 1200, 2600] as const;
-// Optional Gemini server TTS hook (voice: 'Puck' via pcmStreamPlayer) — off by default so local replies stay instant
-const ENABLE_OPTIONAL_SERVER_TTS =
-  import.meta.env.VITE_ENABLE_SERVER_TTS === 'true';
+// Optional Gemini server TTS hook (calls server.ts /api/pet/tts) — default false so zero API quota is used
+const USE_GEMINI_TTS = import.meta.env.VITE_USE_GEMINI_TTS === 'true';
 
 interface FlyingCoinPop {
   id: number;
@@ -306,7 +305,7 @@ export default function App() {
   const cachedVoicesRef = useRef<SpeechSynthesisVoice[]>([]);
   const transientSpeechRetriesRef = useRef(0);
   const lastSpeechErrorRef = useRef<string | null>(null);
-  const speechPausedForNetworkRef = useRef(false);
+  const speechPausedForRetriesRef = useRef(false);
   const speechTurnTokenRef = useRef(0);
   const serverTtsAbortRef = useRef<AbortController | null>(null);
 
@@ -545,7 +544,7 @@ export default function App() {
   }, []);
 
   const speakPipLine = useCallback(
-    (text: string, mood: SpeechMood | PetEmotion = 'happy') => {
+    (text: string, nextEmotion: SpeechMood | PetEmotion = 'happy') => {
       const cleaned = text.trim();
       if (!cleaned) return;
 
@@ -616,7 +615,7 @@ export default function App() {
         if (
           gameStateRef.current === 'playing' &&
           !showRenameRef.current &&
-          !speechPausedForNetworkRef.current
+          !speechPausedForRetriesRef.current
         ) {
           scheduleResumeListening(RESUME_LISTENING_COOLDOWN_MS);
         }
@@ -675,7 +674,7 @@ export default function App() {
             }
 
             // Dynamic emotion-based prosody with subtle +/- 0.03 micro-variation
-            const prosody = computeExpressiveProsody(mood);
+            const prosody = computeExpressiveProsody(nextEmotion);
             utterance.pitch = prosody.pitch;
             utterance.rate = prosody.rate;
 
@@ -697,8 +696,8 @@ export default function App() {
         }
       };
 
-      // Optional server Gemini TTS hook (voice: 'Puck' via pcmStreamPlayer) — off by default
-      if (ENABLE_OPTIONAL_SERVER_TTS) {
+      // Optional Gemini TTS hook (server.ts /api/pet/tts) — default false so zero API quota is used
+      if (USE_GEMINI_TTS) {
         const controller = new AbortController();
         serverTtsAbortRef.current = controller;
         const fallbackTimer = window.setTimeout(() => controller.abort(), 1600);
@@ -706,7 +705,7 @@ export default function App() {
         fetch('/api/pet/tts', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ text: cleaned, emotion: mood, voice: 'Puck' }),
+          body: JSON.stringify({ text: cleaned, emotion: nextEmotion, voice: 'Puck' }),
           signal: controller.signal,
         })
           .then(async (res) => {
@@ -725,6 +724,10 @@ export default function App() {
               return;
             }
             if ((data.mimeType || '').includes('pcm')) {
+              speechWatchdogRef.current = window.setTimeout(
+                finishSpeaking,
+                estimateSpeechWatchdogMs(cleaned)
+              );
               pcmStreamPlayer.beginStream({ onEnd: finishSpeaking });
               pcmStreamPlayer.pushBase64Pcm(data.audioBase64);
               if (!pcmStreamPlayer.finishStream()) {
@@ -795,7 +798,7 @@ export default function App() {
       mutedRef.current ||
       showRenameRef.current ||
       isPipSpeakingRef.current ||
-      speechPausedForNetworkRef.current
+      speechPausedForRetriesRef.current
     ) {
       return;
     }
@@ -827,9 +830,8 @@ export default function App() {
         if (isPipSpeakingRef.current) return;
 
         // Loop from event.resultIndex so stale finalized phrases are never re-read
-        const startIdx = Math.max(0, event.resultIndex ?? 0);
         let combined = '';
-        for (let i = startIdx; i < event.results.length; i += 1) {
+        for (let i = event.resultIndex; i < event.results.length; i += 1) {
           const res = event.results[i];
           if (res && res[0] && res[0].transcript) {
             combined += `${res[0].transcript} `;
@@ -838,10 +840,10 @@ export default function App() {
         const trimmed = combined.trim();
         if (!trimmed) return;
 
-        // Successful speech result clears transient error backoff state
+        // Reset capped retry counter on any valid speech result
         transientSpeechRetriesRef.current = 0;
         lastSpeechErrorRef.current = null;
-        speechPausedForNetworkRef.current = false;
+        speechPausedForRetriesRef.current = false;
 
         pendingTranscriptRef.current = trimmed;
         if (silenceTimerRef.current !== null) {
@@ -873,16 +875,11 @@ export default function App() {
 
         if (err === 'network' || err === 'no-speech') {
           lastSpeechErrorRef.current = err;
-          transientSpeechRetriesRef.current = Math.min(
-            MAX_SPEECH_QUICK_RETRIES + 2,
-            transientSpeechRetriesRef.current + 1
-          );
-          if (
-            err === 'network' &&
-            transientSpeechRetriesRef.current > MAX_SPEECH_QUICK_RETRIES
-          ) {
-            // Pause cleanly after 3 quick network retries instead of infinite tight looping
-            speechPausedForNetworkRef.current = true;
+          transientSpeechRetriesRef.current += 1;
+          if (transientSpeechRetriesRef.current > MAX_SPEECH_TRANSIENT_RETRIES) {
+            // Stop cleanly after 3 capped retries instead of an infinite tight onend loop
+            transientSpeechRetriesRef.current = MAX_SPEECH_TRANSIENT_RETRIES + 1;
+            speechPausedForRetriesRef.current = true;
             setVoiceStatus('unavailable');
             setVoiceNotice('Tap & Play');
           }
@@ -897,7 +894,8 @@ export default function App() {
           !isPipSpeakingRef.current &&
           !voiceUnavailableRef.current &&
           !mutedRef.current &&
-          !speechPausedForNetworkRef.current &&
+          !speechPausedForRetriesRef.current &&
+          transientSpeechRetriesRef.current <= MAX_SPEECH_TRANSIENT_RETRIES &&
           gameStateRef.current === 'playing' &&
           !showRenameRef.current
         ) {
@@ -1040,7 +1038,7 @@ export default function App() {
     voiceUnavailableRef.current = !getSpeechRecognitionCtor();
     transientSpeechRetriesRef.current = 0;
     lastSpeechErrorRef.current = null;
-    speechPausedForNetworkRef.current = false;
+    speechPausedForRetriesRef.current = false;
     const now = Date.now();
     lastFedAtRef.current = now;
     lastBathedAtRef.current = now;
@@ -1101,6 +1099,10 @@ export default function App() {
             stopAllVoiceAndAudio();
             setWaterOn(false);
             setVoiceStatus('muted');
+          } else {
+            transientSpeechRetriesRef.current = 0;
+            lastSpeechErrorRef.current = null;
+            speechPausedForRetriesRef.current = false;
           }
           return next;
         });
@@ -1117,11 +1119,11 @@ export default function App() {
       soundFx.unlock();
       soundFx.playSoftClick();
       dismissGuide();
-      // Gently re-arm listening if paused after a transient network drop
-      if (speechPausedForNetworkRef.current && !mutedRef.current && !voiceUnavailableRef.current) {
+      // Gently re-arm listening if paused after transient network/no-speech retries
+      if (speechPausedForRetriesRef.current && !mutedRef.current && !voiceUnavailableRef.current) {
         transientSpeechRetriesRef.current = 0;
         lastSpeechErrorRef.current = null;
-        speechPausedForNetworkRef.current = false;
+        speechPausedForRetriesRef.current = false;
         scheduleResumeListening(200);
       }
       setActiveMode(mode);
@@ -1775,6 +1777,9 @@ export default function App() {
                 setWaterOn(false);
                 setVoiceStatus('muted');
               } else if (!voiceUnavailableRef.current) {
+                transientSpeechRetriesRef.current = 0;
+                lastSpeechErrorRef.current = null;
+                speechPausedForRetriesRef.current = false;
                 setVoiceStatus('listening');
               } else {
                 setVoiceStatus('unavailable');
