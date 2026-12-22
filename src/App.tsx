@@ -35,6 +35,7 @@ import {
 } from './game/localCompanion';
 import { pcmStreamPlayer } from './game/pcmStreamPlayer';
 import { soundFx } from './game/soundFx';
+import { voiceMimic, type VoiceMimicErrorCode } from './game/voiceMimic';
 import {
   PipCharacterRig,
   type ActiveEatingFood,
@@ -44,7 +45,11 @@ import {
   type PlayedToyVariant,
 } from './components/PipCharacterRig';
 import { TitleOverlay } from './components/TitleOverlay';
-import { CareHudAndDock, type VoiceStatus } from './components/CareHudAndDock';
+import {
+  CareHudAndDock,
+  type ParrotEchoState,
+  type VoiceStatus,
+} from './components/CareHudAndDock';
 import {
   DraggableCareTools,
   type DressUpDragItem,
@@ -254,6 +259,8 @@ export default function App() {
   const [voiceNotice, setVoiceNotice] = useState<string | null>(() =>
     getSpeechRecognitionCtor() ? null : 'Tap & Play'
   );
+  const [parrotEchoState, setParrotEchoState] =
+    useState<ParrotEchoState>('idle');
 
   // Feed / Play Hover Glow States
   const [isFoodHovering, setIsFoodHovering] = useState(false);
@@ -316,6 +323,8 @@ export default function App() {
   const speechPausedForRetriesRef = useRef(false);
   const speechTurnTokenRef = useRef(0);
   const serverTtsAbortRef = useRef<AbortController | null>(null);
+  const parrotEchoActiveRef = useRef(false);
+  const parrotEchoRestartTimerRef = useRef<number | null>(null);
 
   const coinIdRef = useRef(1);
   const eatingFoodIdRef = useRef(1);
@@ -561,8 +570,17 @@ export default function App() {
       const cleaned = text.trim();
       if (!cleaned) return;
 
-      // Always pause/stop SpeechRecognition BEFORE Pip speaks (zero self-echo!)
+      // Always pause/stop SpeechRecognition and any active Parrot Echo BEFORE Pip speaks (zero self-echo!)
       pauseListeningImmediately();
+      if (parrotEchoActiveRef.current) {
+        if (parrotEchoRestartTimerRef.current !== null) {
+          window.clearTimeout(parrotEchoRestartTimerRef.current);
+          parrotEchoRestartTimerRef.current = null;
+        }
+        parrotEchoActiveRef.current = false;
+        voiceMimic.cancelAll();
+        setParrotEchoState('idle');
+      }
 
       if (speechStartDelayRef.current !== null) {
         window.clearTimeout(speechStartDelayRef.current);
@@ -628,6 +646,7 @@ export default function App() {
         if (
           gameStateRef.current === 'playing' &&
           !showRenameRef.current &&
+          !parrotEchoActiveRef.current &&
           !speechPausedForRetriesRef.current
         ) {
           scheduleResumeListening(RESUME_LISTENING_COOLDOWN_MS);
@@ -811,6 +830,7 @@ export default function App() {
       mutedRef.current ||
       showRenameRef.current ||
       isPipSpeakingRef.current ||
+      parrotEchoActiveRef.current ||
       speechPausedForRetriesRef.current
     ) {
       return;
@@ -833,14 +853,14 @@ export default function App() {
       recognition.lang = 'en-US';
 
       recognition.onstart = () => {
-        if (!isPipSpeakingRef.current) {
+        if (!isPipSpeakingRef.current && !parrotEchoActiveRef.current) {
           setVoiceStatus('listening');
           setVoiceNotice(null);
         }
       };
 
       recognition.onresult = (event: BrowserSpeechRecognitionEvent) => {
-        if (isPipSpeakingRef.current) return;
+        if (isPipSpeakingRef.current || parrotEchoActiveRef.current) return;
 
         // Loop from event.resultIndex so stale finalized phrases are never re-read
         let finalChunk = '';
@@ -923,6 +943,7 @@ export default function App() {
         }
         if (
           !isPipSpeakingRef.current &&
+          !parrotEchoActiveRef.current &&
           !voiceUnavailableRef.current &&
           !mutedRef.current &&
           !speechPausedForRetriesRef.current &&
@@ -960,9 +981,220 @@ export default function App() {
 
   startHandsFreeListeningRef.current = startHandsFreeListening;
 
+  const stopParrotEcho = useCallback(
+    (resumeHandsFree = false) => {
+      if (parrotEchoRestartTimerRef.current !== null) {
+        window.clearTimeout(parrotEchoRestartTimerRef.current);
+        parrotEchoRestartTimerRef.current = null;
+      }
+      const wasActive = parrotEchoActiveRef.current;
+      parrotEchoActiveRef.current = false;
+      voiceMimic.cancelAll();
+      setParrotEchoState('idle');
+
+      if (wasActive && isPipSpeakingRef.current) {
+        isPipSpeakingRef.current = false;
+        setIsSpeaking(false);
+      }
+
+      if (wasActive) {
+        setVoiceNotice(voiceUnavailableRef.current ? 'Tap & Play' : null);
+        if (mutedRef.current) {
+          setVoiceStatus('muted');
+        } else if (voiceUnavailableRef.current) {
+          setVoiceStatus('unavailable');
+        } else if (
+          resumeHandsFree &&
+          gameStateRef.current === 'playing' &&
+          !showRenameRef.current
+        ) {
+          transientSpeechRetriesRef.current = 0;
+          lastSpeechErrorRef.current = null;
+          speechPausedForRetriesRef.current = false;
+          setVoiceStatus('listening');
+          scheduleResumeListening(220);
+        }
+      }
+    },
+    [scheduleResumeListening]
+  );
+
+  const startParrotEchoTurnRef = useRef<() => void>(() => {});
+
+  const startParrotEchoTurn = useCallback(() => {
+    if (
+      !parrotEchoActiveRef.current ||
+      mutedRef.current ||
+      gameStateRef.current !== 'playing' ||
+      showRenameRef.current
+    ) {
+      stopParrotEcho(false);
+      return;
+    }
+
+    // Pause hands-free SpeechRecognition cleanly BEFORE opening voiceMimic's mic stream
+    pauseListeningImmediately();
+
+    void voiceMimic.startListening({
+      onListeningStart: () => {
+        if (!parrotEchoActiveRef.current) {
+          voiceMimic.cancelAll();
+          return;
+        }
+        setParrotEchoState('listening');
+        setVoiceStatus('listening');
+        setVoiceNotice('Echo');
+        setSpeechText('Parrot Echo is ON! Say something silly and I will copy you!');
+      },
+      onPlaybackStart: () => {
+        if (!parrotEchoActiveRef.current) {
+          voiceMimic.cancelAll();
+          return;
+        }
+        isPipSpeakingRef.current = true;
+        setIsSpeaking(true);
+        setParrotEchoState('talking');
+        setVoiceStatus('talking');
+        triggerCue('giggle', 'silly');
+        setSpeechText('Hee-hee! Copy-cat echo!');
+      },
+      onPlaybackEnd: () => {
+        isPipSpeakingRef.current = false;
+        setIsSpeaking(false);
+        if (
+          parrotEchoActiveRef.current &&
+          gameStateRef.current === 'playing' &&
+          !mutedRef.current &&
+          !showRenameRef.current
+        ) {
+          setParrotEchoState('listening');
+          parrotEchoRestartTimerRef.current = window.setTimeout(() => {
+            parrotEchoRestartTimerRef.current = null;
+            startParrotEchoTurnRef.current();
+          }, 260);
+        } else {
+          setParrotEchoState('idle');
+        }
+      },
+      onNoSpeech: () => {
+        if (
+          parrotEchoActiveRef.current &&
+          gameStateRef.current === 'playing' &&
+          !mutedRef.current &&
+          !showRenameRef.current
+        ) {
+          parrotEchoRestartTimerRef.current = window.setTimeout(() => {
+            parrotEchoRestartTimerRef.current = null;
+            startParrotEchoTurnRef.current();
+          }, 420);
+        } else {
+          setParrotEchoState('idle');
+        }
+      },
+      onError: (code: VoiceMimicErrorCode) => {
+        if (parrotEchoRestartTimerRef.current !== null) {
+          window.clearTimeout(parrotEchoRestartTimerRef.current);
+          parrotEchoRestartTimerRef.current = null;
+        }
+        parrotEchoActiveRef.current = false;
+        voiceMimic.cancelAll();
+        isPipSpeakingRef.current = false;
+        setIsSpeaking(false);
+        setParrotEchoState('idle');
+
+        if (code === 'permission_denied') {
+          voiceUnavailableRef.current = true;
+          setVoiceStatus('unavailable');
+          setVoiceNotice('Mic Off');
+          setSpeechText(
+            'Allow microphone access so I can echo your silly voice! Tap & Play anytime!'
+          );
+        } else if (code === 'no_microphone') {
+          voiceUnavailableRef.current = true;
+          setVoiceStatus('unavailable');
+          setVoiceNotice('Mic Off');
+          setSpeechText(
+            'No microphone found right now — let us keep playing with snacks and toys!'
+          );
+        } else {
+          setVoiceNotice(voiceUnavailableRef.current ? 'Tap & Play' : null);
+          setSpeechText(
+            'Oops! Parrot Echo mic is not ready on this browser — let us keep playing!'
+          );
+          if (
+            !mutedRef.current &&
+            !voiceUnavailableRef.current &&
+            gameStateRef.current === 'playing' &&
+            !showRenameRef.current
+          ) {
+            scheduleResumeListening(260);
+          }
+        }
+      },
+    });
+  }, [pauseListeningImmediately, scheduleResumeListening, stopParrotEcho, triggerCue]);
+
+  startParrotEchoTurnRef.current = startParrotEchoTurn;
+
+  const handleToggleParrotEcho = useCallback(() => {
+    soundFx.unlock();
+    soundFx.playSoftClick();
+    dismissGuide();
+
+    if (parrotEchoActiveRef.current) {
+      stopParrotEcho(true);
+      setSpeechText('All done echoing! Talk to me or play with snacks and toys!');
+      return;
+    }
+
+    if (mutedRef.current) {
+      setSpeechText('Sound is muted! Tap the speaker icon to hear my silly Parrot Echo!');
+      return;
+    }
+
+    // Stop any current SpeechRecognition & TTS cleanly before opening voiceMimic's mic stream
+    pauseListeningImmediately();
+    speechTurnTokenRef.current += 1;
+    if (speechStartDelayRef.current !== null) {
+      window.clearTimeout(speechStartDelayRef.current);
+      speechStartDelayRef.current = null;
+    }
+    if (speechWatchdogRef.current !== null) {
+      window.clearTimeout(speechWatchdogRef.current);
+      speechWatchdogRef.current = null;
+    }
+    if (serverTtsAbortRef.current) {
+      serverTtsAbortRef.current.abort();
+      serverTtsAbortRef.current = null;
+    }
+    pcmStreamPlayer.stop();
+    isPipSpeakingRef.current = false;
+    setIsSpeaking(false);
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // Ignore
+      }
+    }
+
+    voiceMimic.unlock();
+    parrotEchoActiveRef.current = true;
+    setParrotEchoState('listening');
+    setVoiceStatus('listening');
+    setVoiceNotice('Echo');
+
+    // Brief 60ms handoff so browser releases SpeechRecognition mic cleanly before getUserMedia
+    parrotEchoRestartTimerRef.current = window.setTimeout(() => {
+      parrotEchoRestartTimerRef.current = null;
+      startParrotEchoTurnRef.current();
+    }, 60);
+  }, [dismissGuide, pauseListeningImmediately, stopParrotEcho]);
+
   const stopAllVoiceAndAudio = useCallback(() => {
     speechTurnTokenRef.current += 1;
     clearVoiceTimers();
+    stopParrotEcho(false);
     pauseListeningImmediately();
     if (serverTtsAbortRef.current) {
       serverTtsAbortRef.current.abort();
@@ -979,15 +1211,20 @@ export default function App() {
         // Ignore
       }
     }
-  }, [clearVoiceTimers, pauseListeningImmediately]);
+  }, [clearVoiceTimers, pauseListeningImmediately, stopParrotEcho]);
 
   // Keep hands-free listening synced with playing/muted/rename state
   useEffect(() => {
     if (gameState === 'playing' && !muted && !showRename) {
-      if (!isPipSpeakingRef.current && !voiceUnavailableRef.current) {
+      if (
+        !isPipSpeakingRef.current &&
+        !voiceUnavailableRef.current &&
+        !parrotEchoActiveRef.current
+      ) {
         startHandsFreeListening();
       }
     } else {
+      stopParrotEcho(false);
       pauseListeningImmediately();
       if (muted) {
         setVoiceStatus('muted');
@@ -999,6 +1236,7 @@ export default function App() {
     showRename,
     startHandsFreeListening,
     pauseListeningImmediately,
+    stopParrotEcho,
   ]);
 
   const clearEatingSequence = useCallback(() => {
@@ -1039,6 +1277,7 @@ export default function App() {
       const isIdle =
         !isDraggingRef.current &&
         !isPipSpeakingRef.current &&
+        !parrotEchoActiveRef.current &&
         now >= celebrationUntilRef.current &&
         !showRenameRef.current;
 
@@ -1181,6 +1420,7 @@ export default function App() {
       setIsAccessoryHovering(false);
       clearEatingSequence();
       clearPlayedToy();
+      stopParrotEcho(true);
 
       // Clear active gentle nudge immediately once toddler starts that activity
       if (mode === 'feed' && activeNudgeRef.current === 'hungry') {
@@ -1234,6 +1474,7 @@ export default function App() {
       scheduleResumeListening,
       clearEatingSequence,
       clearPlayedToy,
+      stopParrotEcho,
     ]
   );
 
@@ -1937,8 +2178,10 @@ export default function App() {
           speechText={speechText}
           voiceStatus={voiceStatus}
           voiceNotice={voiceNotice}
+          parrotEchoState={parrotEchoState}
           tickleProgress={tickleProgress}
           onSelectMode={handleSelectMode}
+          onToggleParrotEcho={handleToggleParrotEcho}
           onToggleMute={() => {
             setMuted((prev) => {
               const next = !prev;
