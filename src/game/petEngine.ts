@@ -60,12 +60,70 @@ export interface WardrobeItem {
   accentColor: string;
 }
 
+export type PetId = 'pip' | 'mochi' | 'biscuit';
+
+export interface MysteryPetDef {
+  id: PetId;
+  name: string;
+  species: string;
+  eggLabel: string;
+  cost: number;
+  tagline: string;
+  greeting: string;
+  eggPrimary: string;
+  eggSpot: string;
+  accentColor: string;
+}
+
+export const MYSTERY_PET_CATALOG: readonly MysteryPetDef[] = [
+  {
+    id: 'pip',
+    name: 'Pip',
+    species: 'Fox-Kit',
+    eggLabel: 'Starter Friend',
+    cost: 0,
+    tagline: 'Cozy orange fox-kit',
+    greeting: 'Boop-a-doop! Pip is ready to play with you!',
+    eggPrimary: '#FFB97A',
+    eggSpot: '#F59656',
+    accentColor: '#F4715E',
+  },
+  {
+    id: 'mochi',
+    name: 'Mochi',
+    species: 'Bunny',
+    eggLabel: 'Mystery Egg #1',
+    cost: 150,
+    tagline: 'Soft cream & peach bunny',
+    greeting:
+      'Hoppity-hop! Hiya bestie, I am Mochi the Bunny! Let us wiggle my floppy ears and play!',
+    eggPrimary: '#FFE8D6',
+    eggSpot: '#FF9FB2',
+    accentColor: '#F48A9E',
+  },
+  {
+    id: 'biscuit',
+    name: 'Biscuit',
+    species: 'Puppy',
+    eggLabel: 'Mystery Egg #2',
+    cost: 250,
+    tagline: 'Warm golden-caramel puppy',
+    greeting:
+      'Woof-woof yay! I am Biscuit the Puppy! My tail is wagging so fast for you!',
+    eggPrimary: '#FFE7B3',
+    eggSpot: '#DF9C4A',
+    accentColor: '#DF9C4A',
+  },
+] as const;
+
 export interface PetSaveState {
   petName: string;
   meters: CareMeters;
   coins: number;
   ownedAccessories: string[];
   equippedAccessories: Partial<Record<AccessorySlot, string>>;
+  unlockedPetIds: string[];
+  activePetId: string;
   totalInteractions: number;
   lastSavedAt: number;
 }
@@ -272,8 +330,75 @@ export function createInitialSaveState(now = Date.now()): PetSaveState {
     coins: 25,
     ownedAccessories: [],
     equippedAccessories: {},
+    unlockedPetIds: ['pip'],
+    activePetId: 'pip',
     totalInteractions: 0,
     lastSavedAt: now,
+  };
+}
+
+const VALID_PET_IDS = new Set<string>(MYSTERY_PET_CATALOG.map((p) => p.id));
+
+/**
+ * Safely migrates legacy or partial localStorage saves without wiping coins or progress.
+ */
+export function migratePetSaveState(
+  raw: unknown,
+  now = Date.now()
+): PetSaveState {
+  const base = createInitialSaveState(now);
+  if (!raw || typeof raw !== 'object') return base;
+  const parsed = raw as Partial<PetSaveState>;
+
+  const unlockedSet = new Set<string>(['pip']);
+  if (Array.isArray(parsed.unlockedPetIds)) {
+    for (const id of parsed.unlockedPetIds) {
+      if (typeof id === 'string' && VALID_PET_IDS.has(id)) {
+        unlockedSet.add(id);
+      }
+    }
+  }
+  const unlockedPetIds = Array.from(unlockedSet);
+
+  const activePetId =
+    typeof parsed.activePetId === 'string' && unlockedSet.has(parsed.activePetId)
+      ? parsed.activePetId
+      : 'pip';
+
+  return {
+    petName: sanitizePetName(
+      typeof parsed.petName === 'string' ? parsed.petName : base.petName
+    ),
+    meters: {
+      hunger: clampMeter(Number(parsed.meters?.hunger ?? base.meters.hunger)),
+      happiness: clampMeter(
+        Number(parsed.meters?.happiness ?? base.meters.happiness)
+      ),
+      energy: clampMeter(Number(parsed.meters?.energy ?? base.meters.energy)),
+      hygiene: clampMeter(Number(parsed.meters?.hygiene ?? base.meters.hygiene)),
+    },
+    coins:
+      typeof parsed.coins === 'number' && Number.isFinite(parsed.coins)
+        ? Math.max(0, Math.round(parsed.coins))
+        : base.coins,
+    ownedAccessories: Array.isArray(parsed.ownedAccessories)
+      ? parsed.ownedAccessories.filter((x): x is string => typeof x === 'string')
+      : [],
+    equippedAccessories:
+      parsed.equippedAccessories && typeof parsed.equippedAccessories === 'object'
+        ? parsed.equippedAccessories
+        : {},
+    unlockedPetIds,
+    activePetId,
+    totalInteractions:
+      typeof parsed.totalInteractions === 'number' &&
+      Number.isFinite(parsed.totalInteractions)
+        ? Math.max(0, Math.round(parsed.totalInteractions))
+        : 0,
+    lastSavedAt:
+      typeof parsed.lastSavedAt === 'number' && Number.isFinite(parsed.lastSavedAt)
+        ? parsed.lastSavedAt
+        : now,
   };
 }
 
@@ -617,6 +742,106 @@ export function purchaseOrToggleAccessory(
       },
     },
     status: 'purchased_and_equipped',
+  };
+}
+
+const DEFAULT_PET_NAMES = new Set<string>(
+  MYSTERY_PET_CATALOG.map((p) => p.name.toLowerCase())
+);
+
+export function getNextLockedPetTarget(
+  unlockedPetIds: readonly string[]
+): MysteryPetDef | null {
+  const unlocked = new Set(unlockedPetIds);
+  const locked = MYSTERY_PET_CATALOG.filter(
+    (p) => p.cost > 0 && !unlocked.has(p.id)
+  ).sort((a, b) => a.cost - b.cost);
+  return locked[0] ?? null;
+}
+
+export function unlockPet(
+  state: PetSaveState,
+  petId: string
+): {
+  state: PetSaveState;
+  pet?: MysteryPetDef;
+  status: 'unlocked' | 'already_unlocked' | 'insufficient_coins' | 'not_found';
+} {
+  const pet = MYSTERY_PET_CATALOG.find((p) => p.id === petId);
+  if (!pet) {
+    return { state, status: 'not_found' };
+  }
+
+  const unlockedSet = new Set(
+    Array.isArray(state.unlockedPetIds) && state.unlockedPetIds.length > 0
+      ? state.unlockedPetIds
+      : ['pip']
+  );
+  unlockedSet.add('pip');
+
+  if (unlockedSet.has(pet.id)) {
+    return { state, pet, status: 'already_unlocked' };
+  }
+
+  if (state.coins < pet.cost) {
+    return { state, pet, status: 'insufficient_coins' };
+  }
+
+  unlockedSet.add(pet.id);
+  const shouldSyncDefaultName = DEFAULT_PET_NAMES.has(
+    state.petName.trim().toLowerCase()
+  );
+
+  return {
+    state: {
+      ...state,
+      coins: state.coins - pet.cost,
+      unlockedPetIds: Array.from(unlockedSet),
+      activePetId: pet.id,
+      petName: shouldSyncDefaultName ? pet.name : state.petName,
+    },
+    pet,
+    status: 'unlocked',
+  };
+}
+
+export function selectActivePet(
+  state: PetSaveState,
+  petId: string
+): {
+  state: PetSaveState;
+  pet?: MysteryPetDef;
+  status: 'selected' | 'locked' | 'not_found';
+} {
+  const pet = MYSTERY_PET_CATALOG.find((p) => p.id === petId);
+  if (!pet) {
+    return { state, status: 'not_found' };
+  }
+
+  const unlockedSet = new Set(
+    Array.isArray(state.unlockedPetIds) && state.unlockedPetIds.length > 0
+      ? state.unlockedPetIds
+      : ['pip']
+  );
+  unlockedSet.add('pip');
+
+  if (!unlockedSet.has(pet.id)) {
+    return { state, pet, status: 'locked' };
+  }
+
+  const shouldSyncDefaultName = DEFAULT_PET_NAMES.has(
+    state.petName.trim().toLowerCase()
+  );
+
+  return {
+    state: {
+      ...state,
+      unlockedPetIds: Array.from(unlockedSet),
+      activePetId: pet.id,
+      petName: shouldSyncDefaultName ? pet.name : state.petName,
+    },
+    pet,
+    status: 'selected',
   };
 }
 

@@ -8,10 +8,14 @@ import {
   createInitialSaveState,
   createMemoryDeck,
   getLowestNeed,
+  getNextLockedPetTarget,
+  migratePetSaveState,
   purchaseOrToggleAccessory,
   sanitizePetName,
+  selectActivePet,
   SNACK_CATALOG,
   stripFormattingForSpeech,
+  unlockPet,
   validateStructuredReply,
 } from './petEngine';
 
@@ -162,4 +166,81 @@ test('createMemoryDeck returns 12 shuffled cards with 6 matching pairs', () => {
   for (const count of counts.values()) {
     assert.equal(count, 2);
   }
+});
+
+test('migratePetSaveState preserves legacy coins/accessories and adds default pet fields', () => {
+  const legacySave = {
+    petName: 'Evie',
+    coins: 180,
+    ownedAccessories: ['berry_bow'],
+    equippedAccessories: { head: 'berry_bow' },
+    meters: { hunger: 90, happiness: 95, energy: 85, hygiene: 88 },
+    totalInteractions: 14,
+  };
+  const migrated = migratePetSaveState(legacySave, 5000);
+  assert.equal(migrated.coins, 180);
+  assert.equal(migrated.petName, 'Evie');
+  assert.deepEqual(migrated.ownedAccessories, ['berry_bow']);
+  assert.deepEqual(migrated.unlockedPetIds, ['pip']);
+  assert.equal(migrated.activePetId, 'pip');
+
+  const invalidActive = migratePetSaveState(
+    {
+      coins: 50,
+      unlockedPetIds: ['pip'],
+      activePetId: 'mochi',
+    },
+    5000
+  );
+  assert.equal(invalidActive.activePetId, 'pip');
+});
+
+test('unlockPet, selectActivePet, and getNextLockedPetTarget enforce prices and prevent duplicate buys', () => {
+  const init = createInitialSaveState(1000);
+  assert.equal(getNextLockedPetTarget(init.unlockedPetIds)?.id, 'mochi');
+  assert.equal(getNextLockedPetTarget(init.unlockedPetIds)?.cost, 150);
+
+  // Rejects insufficient coins without touching balance
+  const tooPoor = unlockPet({ ...init, coins: 120 }, 'mochi');
+  assert.equal(tooPoor.status, 'insufficient_coins');
+  assert.equal(tooPoor.state.coins, 120);
+  assert.deepEqual(tooPoor.state.unlockedPetIds, ['pip']);
+
+  // Unlocks Mochi (150) cleanly
+  const unlockedMochi = unlockPet({ ...init, coins: 420 }, 'mochi');
+  assert.equal(unlockedMochi.status, 'unlocked');
+  assert.equal(unlockedMochi.state.coins, 270);
+  assert.deepEqual(unlockedMochi.state.unlockedPetIds, ['pip', 'mochi']);
+  assert.equal(unlockedMochi.state.activePetId, 'mochi');
+  assert.equal(unlockedMochi.state.petName, 'Mochi');
+  assert.equal(
+    getNextLockedPetTarget(unlockedMochi.state.unlockedPetIds)?.id,
+    'biscuit'
+  );
+
+  // Prevents duplicate purchase of Mochi
+  const duplicateMochi = unlockPet(unlockedMochi.state, 'mochi');
+  assert.equal(duplicateMochi.status, 'already_unlocked');
+  assert.equal(duplicateMochi.state.coins, 270);
+
+  // Rejects switching to locked Biscuit
+  const lockedSelect = selectActivePet(unlockedMochi.state, 'biscuit');
+  assert.equal(lockedSelect.status, 'locked');
+  assert.equal(lockedSelect.state.activePetId, 'mochi');
+
+  // Unlocks Biscuit (250), leaving 20 coins and no remaining locked targets
+  const unlockedBiscuit = unlockPet(unlockedMochi.state, 'biscuit');
+  assert.equal(unlockedBiscuit.status, 'unlocked');
+  assert.equal(unlockedBiscuit.state.coins, 20);
+  assert.equal(unlockedBiscuit.state.activePetId, 'biscuit');
+  assert.equal(
+    getNextLockedPetTarget(unlockedBiscuit.state.unlockedPetIds),
+    null
+  );
+
+  // Switches freely between unlocked pets
+  const backToPip = selectActivePet(unlockedBiscuit.state, 'pip');
+  assert.equal(backToPip.status, 'selected');
+  assert.equal(backToPip.state.activePetId, 'pip');
+  assert.equal(backToPip.state.petName, 'Pip');
 });

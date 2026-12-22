@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Pencil, X } from 'lucide-react';
-import type { CareMeters } from '../game/petEngine';
+import { Pencil, ShoppingBag, X } from 'lucide-react';
+import { getNextLockedPetTarget, type CareMeters } from '../game/petEngine';
 import type { ActiveMode } from '../game/localCompanion';
 import {
   EnergyIcon,
@@ -21,6 +21,7 @@ interface CareHudAndDockProps {
   petName: string;
   meters: CareMeters;
   coins: number;
+  unlockedPetIds?: readonly string[];
   activeMode: ActiveMode;
   shimmerMode?: ActiveMode | null;
   muted: boolean;
@@ -32,6 +33,7 @@ interface CareHudAndDockProps {
   onSelectMode: (mode: ActiveMode) => void;
   onToggleMute: () => void;
   onToggleParrotEcho?: () => void;
+  onOpenShop?: () => void;
   onParentExitHoldComplete: () => void;
   onOpenRename: () => void;
   children?: React.ReactNode;
@@ -228,6 +230,7 @@ export const CareHudAndDock: React.FC<CareHudAndDockProps> = ({
   petName,
   meters,
   coins,
+  unlockedPetIds = ['pip'],
   activeMode,
   shimmerMode = null,
   muted,
@@ -239,6 +242,7 @@ export const CareHudAndDock: React.FC<CareHudAndDockProps> = ({
   onSelectMode,
   onToggleMute,
   onToggleParrotEcho,
+  onOpenShop,
   onParentExitHoldComplete,
   onOpenRename,
   children,
@@ -315,12 +319,24 @@ export const CareHudAndDock: React.FC<CareHudAndDockProps> = ({
   }, []);
 
   const ringCircumference = 2 * Math.PI * 16;
-  const isCoinJarFull = coins >= 100;
-  const coinJarFillHeight =
-    coins <= 0 ? 3 : Math.max(4, Math.min(20, (Math.min(coins, 100) / 100) * 20));
+  const nextLockedPet = getNextLockedPetTarget(unlockedPetIds);
+  const coinMilestoneTarget = nextLockedPet ? nextLockedPet.cost : 0;
+  const isCoinJarFull = !nextLockedPet || coins >= nextLockedPet.cost;
+  const canHatchNext = Boolean(nextLockedPet && coins >= nextLockedPet.cost);
+  const coinJarFillHeight = !nextLockedPet
+    ? 20
+    : coins <= 0
+      ? 3
+      : Math.max(
+          4,
+          Math.min(
+            20,
+            (Math.min(coins, coinMilestoneTarget) / coinMilestoneTarget) * 20
+          )
+        );
 
   return (
-    <div className="fixed inset-0 z-30 pointer-events-none flex flex-col justify-between p-2 sm:p-3.5">
+    <div className="fixed inset-0 z-30 pointer-events-none flex flex-col justify-between p-1.5 sm:p-2.5">
       {/* TOP PERIMETER HUD */}
       <div className="flex flex-wrap items-start justify-between gap-1.5 sm:gap-2 pointer-events-none">
         {/* Left: 4 Care Meters */}
@@ -351,7 +367,7 @@ export const CareHudAndDock: React.FC<CareHudAndDockProps> = ({
           />
         </div>
 
-        {/* Right: Non-interactive Voice Dot, Name Tag, Coins, Mute, Parent Hold-1.8s X */}
+        {/* Right: Non-interactive Voice Dot, Name Tag, Tappable Coin Jar + Shop, Mute, Parent Hold-1.8s X */}
         <div className="flex items-center gap-1.5 sm:gap-2 pointer-events-auto">
           <VoiceStatusIndicator status={voiceStatus} notice={voiceNotice} />
 
@@ -368,15 +384,26 @@ export const CareHudAndDock: React.FC<CareHudAndDockProps> = ({
             <Pencil className="w-3.5 h-3.5 text-[#6B574A]" aria-hidden="true" />
           </button>
 
-          {/* Visual Star / Coin Jar Badge that fills and glows warmly once >= 100 */}
-          <div
+          {/* Visual Star / Coin Jar Milestone Badge — taps directly into the Mystery Pet Shop */}
+          <button
+            type="button"
             data-testid="coin-counter"
             data-jar-full={isCoinJarFull ? 'true' : 'false'}
-            aria-label={`${coins} coins`}
-            className={`relative flex items-center gap-1.5 px-2.5 sm:px-3 py-1 rounded-2xl backdrop-blur-[2px] border-[2.5px] border-[#2D231E] font-display font-bold text-[#B87412] tabular-nums whitespace-nowrap transition-all duration-200 ${
+            data-can-hatch={canHatchNext ? 'true' : 'false'}
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onOpenShop?.();
+            }}
+            aria-label={`${coins} coins. Open Pet Shop`}
+            title={
+              canHatchNext && nextLockedPet
+                ? `Open Pet Shop — ready to hatch ${nextLockedPet.eggLabel}!`
+                : 'Open Pet Shop'
+            }
+            className={`relative flex items-center gap-1.5 px-2.5 sm:px-3 py-1 rounded-2xl backdrop-blur-[2px] border-[2.5px] border-[#2D231E] font-display font-bold text-[#B87412] tabular-nums whitespace-nowrap transition-all duration-200 cursor-pointer active:scale-95 ${
               isCoinJarFull
-                ? 'bg-[#FFF6D6]/98 shadow-[0_3px_0_rgba(45,35,30,0.22),0_0_14px_rgba(255,212,74,0.72)] ring-2 ring-[#FFD44A]/70'
-                : 'bg-[#FFFDF7]/96 shadow-[0_3px_0_rgba(45,35,30,0.2)]'
+                ? 'bg-[#FFF6D6]/98 shadow-[0_3px_0_rgba(45,35,30,0.22),0_0_16px_rgba(255,212,74,0.8)] ring-2 ring-[#FFD44A]/80 hover:bg-[#FFF0BD]'
+                : 'bg-[#FFFDF7]/96 shadow-[0_3px_0_rgba(45,35,30,0.2)] hover:bg-[#FFF5D6]'
             } ${coinBump ? 'scale-115 bg-[#FFF4CC]' : 'scale-100'}`}
           >
             <svg viewBox="0 0 28 32" className="w-6 h-7 shrink-0" aria-hidden="true">
@@ -389,7 +416,7 @@ export const CareHudAndDock: React.FC<CareHudAndDockProps> = ({
               <rect x="7" y="2" width="14" height="5" rx="2" fill="#F4715E" stroke="#2D231E" strokeWidth="2" />
               {/* Glass jar body */}
               <rect x="4" y="7" width="20" height="22" rx="6" fill="#FFF9E6" stroke="#2D231E" strokeWidth="2.2" />
-              {/* Golden star-coin liquid fill that stays full at coins >= 100 */}
+              {/* Golden star-coin liquid fill progressing smoothly toward next Mystery Egg */}
               <g clipPath="url(#coinJarClip)">
                 <rect
                   data-testid="coin-jar-fill"
@@ -410,6 +437,18 @@ export const CareHudAndDock: React.FC<CareHudAndDockProps> = ({
               <path d="M8 11 V23" stroke="#FFFFFF" strokeWidth="2" strokeLinecap="round" opacity="0.7" />
             </svg>
             <span className="text-sm sm:text-base">{coins}</span>
+            <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-lg bg-[#FFE8A3] border border-[#2D231E]/40 text-[10px] sm:text-[11px] font-extrabold text-[#2D231E]">
+              <ShoppingBag className="w-3 h-3" aria-hidden="true" />
+              <span>Shop</span>
+            </span>
+            {canHatchNext && (
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute -top-1.5 -right-1.5 w-4 h-4 rounded-full bg-[#F4715E] border-2 border-[#2D231E] text-[9px] font-black text-white flex items-center justify-center animate-bounce"
+              >
+                !
+              </span>
+            )}
             {coinBump && (
               <span
                 aria-hidden="true"
@@ -418,7 +457,7 @@ export const CareHudAndDock: React.FC<CareHudAndDockProps> = ({
                 ★
               </span>
             )}
-          </div>
+          </button>
 
           <button
             type="button"
@@ -495,7 +534,7 @@ export const CareHudAndDock: React.FC<CareHudAndDockProps> = ({
       </div>
 
       {/* BRIEF FRIENDLY CAPTION BUBBLE ABOVE PIP */}
-      <div className="flex-1 flex flex-col items-center justify-start pt-1 sm:pt-2 pointer-events-none">
+      <div className="flex-1 flex flex-col items-center justify-start pt-0.5 sm:pt-1 pointer-events-none">
         <div
           data-testid="pet-speech-bubble"
           className="relative max-w-[90vw] sm:max-w-md px-3.5 sm:px-5 py-1.5 sm:py-2 rounded-3xl bg-[#FFFDF7]/95 backdrop-blur-[2px] border-[2.5px] border-[#2D231E] shadow-[0_4px_0_rgba(45,35,30,0.2)] animate-pop-in text-center"
@@ -654,7 +693,7 @@ export const CareHudAndDock: React.FC<CareHudAndDockProps> = ({
       )}
 
       {/* BOTTOM ACTIVITY TOOLS SLOT + SIMPLIFIED 4-BUTTON TODDLER DOCK */}
-      <div className="flex flex-col items-center gap-1.5 sm:gap-2 pointer-events-none">
+      <div className="flex flex-col items-center gap-1 sm:gap-1.5 pointer-events-none">
         {/* Mode-specific interactive tools (Feed / Bath / Play) */}
         {children}
 
@@ -662,7 +701,7 @@ export const CareHudAndDock: React.FC<CareHudAndDockProps> = ({
         <nav
           aria-label="Care modes"
           data-testid="bottom-dock"
-          className="pointer-events-auto w-full max-w-xl rounded-[30px] sm:rounded-[32px] bg-[#FFFDF7]/96 backdrop-blur-[2px] border-[3px] border-[#2D231E] shadow-[0_7px_0_rgba(45,35,30,0.3)] p-1.5 sm:p-2.5"
+          className="pointer-events-auto w-full max-w-xl rounded-[30px] sm:rounded-[32px] bg-[#FFFDF7]/96 backdrop-blur-[2px] border-[3px] border-[#2D231E] shadow-[0_7px_0_rgba(45,35,30,0.3)] p-1.5 sm:p-2"
         >
           <div className="grid grid-cols-4 gap-1.5 sm:gap-3">
             {DOCK_BUTTONS.map((btn) => {

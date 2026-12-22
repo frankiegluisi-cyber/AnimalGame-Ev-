@@ -756,7 +756,7 @@ export const DraggableCareTools: React.FC<DraggableCareToolsProps> = ({
       )}
 
       {/* MODE-SPECIFIC INTERACTIVE TRAY SITTING CLEANLY ABOVE THE 4-BUTTON DOCK */}
-      <div className="pointer-events-auto flex flex-col items-center gap-2 mb-1">
+      <div className="pointer-events-auto flex flex-col items-center gap-1.5">
         {/* === FEED MODE (5 BIG DRAGGABLE FOOD ITEMS INCLUDING RAINBOW ICE CREAM) === */}
         {activeMode === 'feed' && (
           <div

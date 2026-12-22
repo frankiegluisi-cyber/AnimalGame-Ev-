@@ -2,8 +2,12 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   applyCareDecay,
   createInitialSaveState,
+  migratePetSaveState,
   sanitizePetName,
+  selectActivePet,
+  unlockPet,
   type PetEmotion,
+  type PetId,
   type PetSaveState,
   type RoomScene,
   type SnackItem,
@@ -61,6 +65,7 @@ import {
   type GuideSegment,
 } from './components/EnchantedGuideLine';
 import { PauseModal, RenameModal } from './components/RenameModal';
+import { ShopModal } from './components/ShopModal';
 import { CoinIcon } from './components/HudIcons';
 import livingRoomImg from './assets/images/pip_living_room_1797784817200.jpg';
 import bathRoomImg from './assets/images/pip_bath_room_1797784819393.jpg';
@@ -178,38 +183,14 @@ function loadSavedState(): PetSaveState {
     const raw = window.localStorage.getItem(SAVE_STORAGE_KEY);
     if (!raw) return createInitialSaveState();
     const parsed = JSON.parse(raw) as Partial<PetSaveState>;
-    const base = createInitialSaveState();
+    const migrated = migratePetSaveState(parsed);
     const elapsedSec = parsed.lastSavedAt
       ? Math.min(240, Math.max(0, (Date.now() - parsed.lastSavedAt) / 1000))
       : 0;
-    const restoredMeters = applyCareDecay(
-      {
-        hunger: parsed.meters?.hunger ?? base.meters.hunger,
-        happiness: parsed.meters?.happiness ?? base.meters.happiness,
-        energy: parsed.meters?.energy ?? base.meters.energy,
-        hygiene: parsed.meters?.hygiene ?? base.meters.hygiene,
-      },
-      elapsedSec,
-      false
-    );
+    const restoredMeters = applyCareDecay(migrated.meters, elapsedSec, false);
     return {
-      petName: sanitizePetName(parsed.petName ?? base.petName),
+      ...migrated,
       meters: restoredMeters,
-      coins:
-        typeof parsed.coins === 'number' && Number.isFinite(parsed.coins)
-          ? Math.max(0, Math.round(parsed.coins))
-          : base.coins,
-      ownedAccessories: Array.isArray(parsed.ownedAccessories)
-        ? parsed.ownedAccessories.filter((x): x is string => typeof x === 'string')
-        : [],
-      equippedAccessories:
-        parsed.equippedAccessories && typeof parsed.equippedAccessories === 'object'
-          ? parsed.equippedAccessories
-          : {},
-      totalInteractions:
-        typeof parsed.totalInteractions === 'number'
-          ? parsed.totalInteractions
-          : 0,
       lastSavedAt: Date.now(),
     };
   } catch {
@@ -294,6 +275,7 @@ export default function App() {
 
   // Modals & Backdrop Fallback
   const [showRename, setShowRename] = useState(false);
+  const [showShop, setShowShop] = useState(false);
   const [imageErrorMap, setImageErrorMap] = useState<Record<string, boolean>>(
     {}
   );
@@ -307,6 +289,8 @@ export default function App() {
   gameStateRef.current = gameState;
   const showRenameRef = useRef(showRename);
   showRenameRef.current = showRename;
+  const showShopRef = useRef(showShop);
+  showShopRef.current = showShop;
 
   const recognitionRef = useRef<BrowserSpeechRecognition | null>(null);
   const isPipSpeakingRef = useRef(false);
@@ -646,6 +630,7 @@ export default function App() {
         if (
           gameStateRef.current === 'playing' &&
           !showRenameRef.current &&
+          !showShopRef.current &&
           !parrotEchoActiveRef.current &&
           !speechPausedForRetriesRef.current
         ) {
@@ -829,6 +814,7 @@ export default function App() {
       gameStateRef.current !== 'playing' ||
       mutedRef.current ||
       showRenameRef.current ||
+      showShopRef.current ||
       isPipSpeakingRef.current ||
       parrotEchoActiveRef.current ||
       speechPausedForRetriesRef.current
@@ -949,7 +935,8 @@ export default function App() {
           !speechPausedForRetriesRef.current &&
           transientSpeechRetriesRef.current <= MAX_SPEECH_TRANSIENT_RETRIES &&
           gameStateRef.current === 'playing' &&
-          !showRenameRef.current
+          !showRenameRef.current &&
+          !showShopRef.current
         ) {
           const retries = transientSpeechRetriesRef.current;
           let delayMs = 260;
@@ -1006,7 +993,8 @@ export default function App() {
         } else if (
           resumeHandsFree &&
           gameStateRef.current === 'playing' &&
-          !showRenameRef.current
+          !showRenameRef.current &&
+          !showShopRef.current
         ) {
           transientSpeechRetriesRef.current = 0;
           lastSpeechErrorRef.current = null;
@@ -1026,7 +1014,8 @@ export default function App() {
       !parrotEchoActiveRef.current ||
       mutedRef.current ||
       gameStateRef.current !== 'playing' ||
-      showRenameRef.current
+      showRenameRef.current ||
+      showShopRef.current
     ) {
       stopParrotEcho(false);
       return;
@@ -1065,7 +1054,8 @@ export default function App() {
           parrotEchoActiveRef.current &&
           gameStateRef.current === 'playing' &&
           !mutedRef.current &&
-          !showRenameRef.current
+          !showRenameRef.current &&
+          !showShopRef.current
         ) {
           setParrotEchoState('listening');
           parrotEchoRestartTimerRef.current = window.setTimeout(() => {
@@ -1081,7 +1071,8 @@ export default function App() {
           parrotEchoActiveRef.current &&
           gameStateRef.current === 'playing' &&
           !mutedRef.current &&
-          !showRenameRef.current
+          !showRenameRef.current &&
+          !showShopRef.current
         ) {
           parrotEchoRestartTimerRef.current = window.setTimeout(() => {
             parrotEchoRestartTimerRef.current = null;
@@ -1125,7 +1116,8 @@ export default function App() {
             !mutedRef.current &&
             !voiceUnavailableRef.current &&
             gameStateRef.current === 'playing' &&
-            !showRenameRef.current
+            !showRenameRef.current &&
+          !showShopRef.current
           ) {
             scheduleResumeListening(260);
           }
@@ -1213,9 +1205,9 @@ export default function App() {
     }
   }, [clearVoiceTimers, pauseListeningImmediately, stopParrotEcho]);
 
-  // Keep hands-free listening synced with playing/muted/rename state
+  // Keep hands-free listening synced with playing/muted/rename/shop state
   useEffect(() => {
-    if (gameState === 'playing' && !muted && !showRename) {
+    if (gameState === 'playing' && !muted && !showRename && !showShop) {
       if (
         !isPipSpeakingRef.current &&
         !voiceUnavailableRef.current &&
@@ -1234,6 +1226,7 @@ export default function App() {
     gameState,
     muted,
     showRename,
+    showShop,
     startHandsFreeListening,
     pauseListeningImmediately,
     stopParrotEcho,
@@ -1279,7 +1272,8 @@ export default function App() {
         !isPipSpeakingRef.current &&
         !parrotEchoActiveRef.current &&
         now >= celebrationUntilRef.current &&
-        !showRenameRef.current;
+        !showRenameRef.current &&
+        !showShopRef.current;
 
       const nextNudge = evaluateGentleNudge({
         now,
@@ -1378,6 +1372,10 @@ export default function App() {
           setShowRename(false);
           return;
         }
+        if (showShop) {
+          setShowShop(false);
+          return;
+        }
         setGameState((prev) => (prev === 'playing' ? 'paused' : 'playing'));
       } else if (e.key.toLowerCase() === 'm') {
         setMuted((prev) => {
@@ -1399,7 +1397,7 @@ export default function App() {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [gameState, handleStartGame, showRename, stopAllVoiceAndAudio]);
+  }, [gameState, handleStartGame, showRename, showShop, stopAllVoiceAndAudio]);
 
   // === STEP 2: 4-MODE SWITCHING ===
   const handleSelectMode = useCallback(
@@ -2006,6 +2004,48 @@ export default function App() {
     [dismissGuide, triggerCue, awardCoins, speakPipLine]
   );
 
+  // === PHASE 5: MYSTERY ANIMAL SHOP HANDLERS ===
+  const handleUnlockPet = useCallback(
+    (petId: PetId) => {
+      soundFx.unlock();
+      const res = unlockPet(saveStateRef.current, petId);
+      if (res.status !== 'unlocked') return;
+      saveStateRef.current = res.state;
+      setSaveState(res.state);
+      soundFx.playCelebrate();
+      triggerCue('rainbow_celebrate', 'excited');
+      speakPipLine(res.pet?.greeting ?? 'Yay! New best friend!', 'celebrate');
+    },
+    [triggerCue, speakPipLine]
+  );
+
+  const handleSelectPet = useCallback(
+    (petId: PetId) => {
+      soundFx.unlock();
+      const res = selectActivePet(saveStateRef.current, petId);
+      if (res.status !== 'selected') return;
+      saveStateRef.current = res.state;
+      setSaveState(res.state);
+      setShowShop(false);
+      soundFx.playCelebrate();
+      triggerCue('jump_happy', 'excited');
+      speakPipLine(res.pet?.greeting ?? 'Yay! Let us play!', 'excited');
+    },
+    [triggerCue, speakPipLine]
+  );
+
+  const handleNeedMoreCoins = useCallback(
+    (eggLabel: string, coinsNeeded: number) => {
+      soundFx.unlock();
+      soundFx.playSnapBack();
+      speakPipLine(
+        `Almost there! Just ${coinsNeeded} more sparkly coins to hatch ${eggLabel}! Let us feed, splash, or play!`,
+        'curious'
+      );
+    },
+    [speakPipLine]
+  );
+
   // === PARENT EXIT / RESET ===
   const handleParentExitHold = () => {
     stopAllVoiceAndAudio();
@@ -2089,10 +2129,11 @@ export default function App() {
         className={`relative z-10 w-full h-full flex items-center justify-center transition-transform duration-500 ease-out ${
           gameState === 'title'
             ? 'md:translate-x-[18%] translate-y-[14%]'
-            : 'translate-x-0 -translate-y-[4%] sm:-translate-y-[3%]'
+            : 'translate-x-0 -translate-y-[6%] sm:-translate-y-[5%]'
         }`}
       >
         <PipCharacterRig
+          petId={saveState.activePetId as PetId}
           petName={saveState.petName}
           emotion={emotion}
           animationCue={animationCue}
@@ -2166,6 +2207,7 @@ export default function App() {
           petName={saveState.petName}
           meters={saveState.meters}
           coins={saveState.coins}
+          unlockedPetIds={saveState.unlockedPetIds}
           activeMode={activeMode}
           shimmerMode={
             activeNudge === 'hungry'
@@ -2203,6 +2245,7 @@ export default function App() {
           }}
           onParentExitHoldComplete={handleParentExitHold}
           onOpenRename={() => setShowRename(true)}
+          onOpenShop={() => setShowShop(true)}
         >
           <DraggableCareTools
             activeMode={activeMode}
@@ -2269,6 +2312,19 @@ export default function App() {
             speakPipLine(`Yay! I love my name ${newName}! Let us play!`, 'excited');
           }}
           onClose={() => setShowRename(false)}
+        />
+      )}
+
+      {/* MYSTERY ANIMAL SHOP MODAL */}
+      {showShop && (
+        <ShopModal
+          coins={saveState.coins}
+          unlockedPetIds={saveState.unlockedPetIds}
+          activePetId={saveState.activePetId}
+          onUnlockPet={handleUnlockPet}
+          onSelectPet={handleSelectPet}
+          onNeedMoreCoins={handleNeedMoreCoins}
+          onClose={() => setShowShop(false)}
         />
       )}
 
