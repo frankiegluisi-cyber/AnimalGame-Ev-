@@ -125,6 +125,100 @@
   }
 }
 
+@keyframes toyBounceArc {
+  0% {
+    opacity: 0;
+    transform: translate(-110px, -70px) scale(0.85) rotate(-25deg);
+  }
+  8% {
+    opacity: 1;
+    transform: translate(-85px, -30px) scale(1.02) rotate(10deg);
+  }
+  20% {
+    transform: translate(-55px, 92px) scaleX(1.24) scaleY(0.76) rotate(95deg);
+  }
+  36% {
+    transform: translate(-10px, -110px) scale(1.04) rotate(220deg);
+  }
+  50% {
+    transform: translate(35px, 92px) scaleX(1.22) scaleY(0.78) rotate(340deg);
+  }
+  65% {
+    transform: translate(72px, -78px) scale(1) rotate(455deg);
+  }
+  78% {
+    opacity: 1;
+    transform: translate(96px, 90px) scaleX(1.18) scaleY(0.82) rotate(560deg);
+  }
+  90% {
+    opacity: 0.9;
+    transform: translate(118px, 28px) scale(0.92) rotate(640deg);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(136px, 55px) scale(0.6) rotate(720deg);
+  }
+}
+
+@keyframes toyRingToss {
+  0% {
+    opacity: 0;
+    transform: translate(-110px, 75px) scale(0.82) rotate(-40deg);
+  }
+  12% {
+    opacity: 1;
+    transform: translate(-55px, -65px) scale(1.06) rotate(160deg);
+  }
+  28% {
+    transform: translate(22px, -118px) scale(1.12) rotate(420deg);
+  }
+  42% {
+    transform: translate(86px, -62px) scale(1.04, 0.72) rotate(690deg);
+  }
+  56% {
+    transform: translate(78px, -72px) scale(1.08, 0.78) rotate(736deg);
+  }
+  70% {
+    transform: translate(84px, -64px) scale(1.02, 0.74) rotate(708deg);
+  }
+  84% {
+    opacity: 1;
+    transform: translate(80px, -68px) scale(1.04, 0.76) rotate(724deg);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(82px, -84px) scale(0.65, 0.5) rotate(720deg);
+  }
+}
+
+@keyframes toyPlushieCuddle {
+  0% {
+    opacity: 0;
+    transform: translate(-95px, 36px) scale(0.8) rotate(-14deg);
+  }
+  16% {
+    opacity: 1;
+    transform: translate(-12px, 16px) scale(1.05) rotate(-6deg);
+  }
+  34% {
+    transform: translate(6px, 10px) scale(1.08) rotate(8deg);
+  }
+  52% {
+    transform: translate(-8px, 14px) scale(1.06) rotate(-8deg);
+  }
+  70% {
+    transform: translate(5px, 11px) scale(1.08) rotate(7deg);
+  }
+  86% {
+    opacity: 1;
+    transform: translate(-2px, 12px) scale(1.02) rotate(-3deg);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(0px, 24px) scale(0.7) rotate(0deg);
+  }
+}
+
 .animate-float-gentle {
   animation: floatGentle 3.2s ease-in-out infinite;
 }
@@ -157,6 +251,18 @@
   animation: wandBubbleFloat 4.6s ease-in-out forwards;
 }
 
+.animate-toy-bounce {
+  animation: toyBounceArc 2.7s cubic-bezier(0.32, 0.04, 0.4, 1) forwards;
+}
+
+.animate-toy-toss {
+  animation: toyRingToss 2.75s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-toy-cuddle {
+  animation: toyPlushieCuddle 2.8s ease-in-out forwards;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-float-gentle,
   .animate-pop-in,
@@ -165,7 +271,10 @@
   .animate-fly-coin,
   .animate-guide-dash,
   .animate-nudge-shimmer,
-  .animate-wand-bubble {
+  .animate-wand-bubble,
+  .animate-toy-bounce,
+  .animate-toy-toss,
+  .animate-toy-cuddle {
     animation: none;
   }
 }

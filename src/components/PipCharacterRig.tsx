@@ -11,7 +11,7 @@ import type {
   GentleNudgeKind,
   TickleSpotId,
 } from '../game/localCompanion';
-import { FoodArtwork } from './DraggableCareTools';
+import { FoodArtwork, ToySvg, type SillyToyItem } from './DraggableCareTools';
 
 export type EatingBiteStage = 0 | 1 | 2 | 3;
 
@@ -19,6 +19,14 @@ export interface ActiveEatingFood {
   id: number;
   snack: SnackItem;
   biteStage: EatingBiteStage;
+}
+
+export type PlayedToyVariant = 'bounce' | 'toss' | 'cuddle';
+
+export interface ActivePlayedToy {
+  id: string;
+  variant: PlayedToyVariant;
+  key: number;
 }
 
 export interface BathSmudge {
@@ -52,6 +60,7 @@ interface PipCharacterRigProps {
   isAccessoryHovering?: boolean;
   isToyHovering?: boolean;
   activeEatingFood?: ActiveEatingFood | null;
+  activePlayedToy?: ActivePlayedToy | null;
   bathSmudges?: BathSmudge[];
   bathFoamSpots?: BathFoamSpot[];
   waterOn?: boolean;
@@ -103,6 +112,7 @@ export const PipCharacterRig: React.FC<PipCharacterRigProps> = ({
   isAccessoryHovering = false,
   isToyHovering = false,
   activeEatingFood = null,
+  activePlayedToy = null,
   bathSmudges = [],
   bathFoamSpots = [],
   waterOn = false,
@@ -138,7 +148,9 @@ export const PipCharacterRig: React.FC<PipCharacterRigProps> = ({
     isNapping,
     room,
     isFoodHovering,
+    isToyHovering,
     activeEatingFood,
+    activePlayedToy,
     waterOn,
   });
   propsRef.current = {
@@ -148,7 +160,9 @@ export const PipCharacterRig: React.FC<PipCharacterRigProps> = ({
     isNapping,
     room,
     isFoodHovering,
+    isToyHovering,
     activeEatingFood,
+    activePlayedToy,
     waterOn,
   };
 
@@ -356,6 +370,19 @@ export const PipCharacterRig: React.FC<PipCharacterRigProps> = ({
     }
   }, [activeEatingFood?.id, activeEatingFood?.biteStage]);
 
+  // Trigger synced particles for active on-stage toy play
+  useEffect(() => {
+    if (!activePlayedToy) return;
+    if (activePlayedToy.variant === 'bounce') {
+      spawnBurst('sparkle', 10, 0.5, 0.62);
+    } else if (activePlayedToy.variant === 'toss') {
+      spawnBurst('sparkle', 14, 0.6, 0.24);
+      spawnBurst('confetti', 8, 0.6, 0.28);
+    } else if (activePlayedToy.variant === 'cuddle') {
+      spawnBurst('heart', 12, 0.5, 0.54);
+    }
+  }, [activePlayedToy?.key]);
+
   // Global pointer tracking so Pip's eyes gently follow Evie's mouse/touch
   useEffect(() => {
     const handlePointerMove = (e: PointerEvent) => {
@@ -535,7 +562,9 @@ export const PipCharacterRig: React.FC<PipCharacterRigProps> = ({
         isNapping: napping,
         room: currentRoom,
         isFoodHovering: foodHover,
+        isToyHovering: toyHover,
         activeEatingFood: eatingFood,
+        activePlayedToy: playedToy,
         waterOn: showering,
       } = propsRef.current;
 
@@ -586,8 +615,8 @@ export const PipCharacterRig: React.FC<PipCharacterRigProps> = ({
       let leftEarRot = Math.sin(t * 2.1) * 3.5;
       let rightEarRot = -Math.sin(t * 2.1 + 0.4) * 3.5;
       let tailRot =
-        Math.sin(t * (emo === 'excited' || foodHover ? 8.5 : napping ? 1.2 : 4.2)) *
-        (emo === 'excited' || foodHover ? 16 : 9);
+        Math.sin(t * (emo === 'excited' || foodHover || toyHover ? 8.5 : napping ? 1.2 : 4.2)) *
+        (emo === 'excited' || foodHover || toyHover ? 16 : 9);
       let leftArmRot = Math.sin(t * 2.4) * 4;
       let rightArmRot = -Math.sin(t * 2.4) * 4;
       let leftFootY = 0;
@@ -602,6 +631,41 @@ export const PipCharacterRig: React.FC<PipCharacterRigProps> = ({
         rightEarRot -= 10;
         leftArmRot += 18;
         rightArmRot -= 18;
+      }
+
+      // Toy hovering nearby -> Pip leans in excitedly!
+      if (toyHover) {
+        bodyY -= 5.5;
+        scaleX = 1.03;
+        scaleY = 0.98;
+        headRot += Math.sin(t * 8) * 5;
+        leftEarRot += 12;
+        rightEarRot -= 12;
+        leftArmRot += 26;
+        rightArmRot -= 26;
+      }
+
+      // Active on-stage toy play accents
+      if (playedToy) {
+        if (playedToy.variant === 'bounce') {
+          const hop = Math.abs(Math.sin(t * 8.4));
+          bodyY -= hop * 12;
+          leftEarRot += hop * 10;
+          rightEarRot -= hop * 10;
+          leftArmRot += 18 * hop;
+          rightArmRot -= 18 * hop;
+        } else if (playedToy.variant === 'toss') {
+          const wiggle = Math.sin(t * 14);
+          leftEarRot += wiggle * 18;
+          rightEarRot -= wiggle * 18;
+          headRot += wiggle * 5;
+        } else if (playedToy.variant === 'cuddle') {
+          const sway = Math.sin(t * 4.5);
+          headRot += sway * 6.5;
+          bodyX += sway * 3.5;
+          leftArmRot -= 24;
+          rightArmRot += 24;
+        }
       }
 
       // Visible 3-bite eating / cozy warm milk sipping rig accents
@@ -1108,6 +1172,29 @@ export const PipCharacterRig: React.FC<PipCharacterRigProps> = ({
             </div>
           );
         })()}
+
+        {/* Active On-Stage Toy Play (GPU-composited bounce, ring toss, or chest cuddle) */}
+        {activePlayedToy && (
+          <div
+            key={activePlayedToy.key}
+            data-testid="active-played-toy"
+            data-toy-id={activePlayedToy.id}
+            data-toy-variant={activePlayedToy.variant}
+            aria-hidden="true"
+            className={`pointer-events-none absolute z-25 will-change-transform drop-shadow-[0_6px_10px_rgba(45,35,30,0.28)] ${
+              activePlayedToy.variant === 'bounce'
+                ? 'top-[52%] left-[44%] animate-toy-bounce'
+                : activePlayedToy.variant === 'toss'
+                  ? 'top-[46%] left-[46%] animate-toy-toss'
+                  : 'top-[58%] left-[42%] animate-toy-cuddle'
+            }`}
+          >
+            <ToySvg
+              id={activePlayedToy.id as SillyToyItem['id']}
+              className="w-16 h-16 sm:w-20 sm:h-20"
+            />
+          </div>
+        )}
 
         <svg
           viewBox="0 0 400 410"

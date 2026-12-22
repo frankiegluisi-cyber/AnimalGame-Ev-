@@ -86,6 +86,7 @@ interface DraggableCareToolsProps {
   onAccessoryHoverChange: (hovering: boolean) => void;
   onAccessoryDrop: (item: DressUpDragItem, x: number, y: number) => void;
   onDancePad: (pad: DancePadId, x: number, y: number) => void;
+  playSubMode?: PlaySubMode;
   onPlayTabChange?: (tab: PlaySubMode) => void;
   onUserInteract?: () => void;
   onDraggingChange?: (isDragging: boolean) => void;
@@ -258,10 +259,16 @@ function ShapeSvg({
   );
 }
 
-function ToySvg({ id }: { id: SillyToyItem['id'] }) {
+export function ToySvg({
+  id,
+  className = 'w-12 h-12 sm:w-14 sm:h-14',
+}: {
+  id: SillyToyItem['id'];
+  className?: string;
+}) {
   if (id === 'bouncy_ball') {
     return (
-      <svg viewBox="0 0 64 64" className="w-12 h-12 sm:w-14 sm:h-14" aria-hidden="true">
+      <svg viewBox="0 0 64 64" className={className} aria-hidden="true">
         <circle cx="32" cy="32" r="22" fill="#F4715E" stroke="#2D231E" strokeWidth="3.2" />
         <path d="M12 26 Q32 36 52 26" stroke="#FFE07D" strokeWidth="6" fill="none" />
         <path d="M16 42 Q32 48 48 42" stroke="#53D2DC" strokeWidth="5" fill="none" />
@@ -271,7 +278,7 @@ function ToySvg({ id }: { id: SillyToyItem['id'] }) {
   }
   if (id === 'ring_toss') {
     return (
-      <svg viewBox="0 0 64 64" className="w-12 h-12 sm:w-14 sm:h-14" aria-hidden="true">
+      <svg viewBox="0 0 64 64" className={className} aria-hidden="true">
         <circle cx="32" cy="32" r="20" fill="none" stroke="#2BA89E" strokeWidth="11" />
         <circle cx="32" cy="32" r="25" fill="none" stroke="#2D231E" strokeWidth="3" />
         <circle cx="32" cy="32" r="14.5" fill="none" stroke="#2D231E" strokeWidth="3" />
@@ -279,7 +286,7 @@ function ToySvg({ id }: { id: SillyToyItem['id'] }) {
     );
   }
   return (
-    <svg viewBox="0 0 64 64" className="w-12 h-12 sm:w-14 sm:h-14" aria-hidden="true">
+    <svg viewBox="0 0 64 64" className={className} aria-hidden="true">
       <circle cx="20" cy="19" r="7" fill="#B593F0" stroke="#2D231E" strokeWidth="3" />
       <circle cx="44" cy="19" r="7" fill="#B593F0" stroke="#2D231E" strokeWidth="3" />
       <circle cx="32" cy="34" r="18" fill="#CBB3F7" stroke="#2D231E" strokeWidth="3.2" />
@@ -369,6 +376,7 @@ export const DraggableCareTools: React.FC<DraggableCareToolsProps> = ({
   onAccessoryHoverChange,
   onAccessoryDrop,
   onDancePad,
+  playSubMode,
   onPlayTabChange,
   onUserInteract,
   onDraggingChange,
@@ -382,8 +390,9 @@ export const DraggableCareTools: React.FC<DraggableCareToolsProps> = ({
   } | null>(null);
   const [wiggleId, setWiggleId] = useState<string | null>(null);
 
-  // Play mode sub-tab + Shape Match set state
-  const [playTab, setPlayTab] = useState<PlaySubMode>('shapes');
+  // Play mode sub-tab + Shape Match set state (Toys is the default first Play tab)
+  const [internalPlayTab, setInternalPlayTab] = useState<PlaySubMode>('toys');
+  const playTab = playSubMode ?? internalPlayTab;
   const [shapeSetIdx, setShapeSetIdx] = useState(0);
   const [matchedShapes, setMatchedShapes] = useState<string[]>([]);
 
@@ -410,7 +419,7 @@ export const DraggableCareTools: React.FC<DraggableCareToolsProps> = ({
 
   const selectPlayTab = (tab: PlaySubMode) => {
     soundFx.playSoftClick();
-    setPlayTab(tab);
+    setInternalPlayTab(tab);
     onPlayTabChange?.(tab);
   };
 
@@ -921,7 +930,7 @@ export const DraggableCareTools: React.FC<DraggableCareToolsProps> = ({
           </div>
         )}
 
-        {/* === PLAY MODE (4 VISUAL ICON TABS: SHAPES, TOYS, HATS & WINGS, DANCE PARTY) === */}
+        {/* === PLAY MODE (4 VISUAL ICON TABS: TOYS, SHAPES, DRESS-UP, DANCE) === */}
         {activeMode === 'play' && (
           <div
             data-testid="play-tools-tray"
@@ -931,22 +940,6 @@ export const DraggableCareTools: React.FC<DraggableCareToolsProps> = ({
           >
             {/* Visual Icon Tabs */}
             <div className="flex flex-wrap items-center justify-center max-w-[96vw] gap-1.5 sm:gap-2 px-2 py-1.5 rounded-2xl bg-[#FFFDF7]/95 border-2 border-[#2D231E] shadow-sm">
-              <button
-                type="button"
-                data-testid="play-tab-shapes"
-                onClick={() => selectPlayTab('shapes')}
-                aria-label="Shape Match game"
-                className={`flex items-center gap-1 px-2.5 sm:px-3 py-1 rounded-xl font-display text-xs sm:text-sm font-bold border-2 cursor-pointer transition-colors ${
-                  playTab === 'shapes'
-                    ? 'bg-[#F5B83D] text-[#2D231E] border-[#2D231E]'
-                    : 'bg-[#FAF2E3] text-[#5C493E] border-transparent hover:border-[#D8CBB8]'
-                }`}
-              >
-                <svg viewBox="0 0 24 24" className="w-4 h-4" aria-hidden="true">
-                  <path d="M12 2 L15 9 L22 10 L17 15 L18 22 L12 18.5 L6 22 L7 15 L2 10 L9 9 Z" fill="#F4715E" stroke="#2D231E" strokeWidth="1.8" />
-                </svg>
-                <span>Shapes</span>
-              </button>
               <button
                 type="button"
                 data-testid="play-tab-toys"
@@ -963,6 +956,22 @@ export const DraggableCareTools: React.FC<DraggableCareToolsProps> = ({
                   <path d="M4 11 Q12 15 20 11" stroke="#FFE07D" strokeWidth="2.5" fill="none" />
                 </svg>
                 <span>Toys</span>
+              </button>
+              <button
+                type="button"
+                data-testid="play-tab-shapes"
+                onClick={() => selectPlayTab('shapes')}
+                aria-label="Shape Match game"
+                className={`flex items-center gap-1 px-2.5 sm:px-3 py-1 rounded-xl font-display text-xs sm:text-sm font-bold border-2 cursor-pointer transition-colors ${
+                  playTab === 'shapes'
+                    ? 'bg-[#F5B83D] text-[#2D231E] border-[#2D231E]'
+                    : 'bg-[#FAF2E3] text-[#5C493E] border-transparent hover:border-[#D8CBB8]'
+                }`}
+              >
+                <svg viewBox="0 0 24 24" className="w-4 h-4" aria-hidden="true">
+                  <path d="M12 2 L15 9 L22 10 L17 15 L18 22 L12 18.5 L6 22 L7 15 L2 10 L9 9 Z" fill="#F4715E" stroke="#2D231E" strokeWidth="1.8" />
+                </svg>
+                <span>Shapes</span>
               </button>
               <button
                 type="button"

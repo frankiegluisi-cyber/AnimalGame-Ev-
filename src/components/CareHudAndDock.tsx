@@ -45,15 +45,15 @@ function MeterBar({ label, value, barColor, icon }: MeterBarProps) {
   const isLow = value < 30;
   return (
     <div
-      className={`flex items-center gap-1.5 sm:gap-2 px-2 sm:px-2.5 py-1.5 rounded-2xl border-2 transition-colors ${
+      className={`flex items-center gap-1 sm:gap-2 px-1.5 sm:px-2.5 py-1 sm:py-1.5 rounded-2xl border-2 backdrop-blur-[2px] shadow-[0_2px_0_rgba(45,35,30,0.16)] transition-colors ${
         isLow
-          ? 'bg-[#FFF0EC] border-[#D9534F]'
+          ? 'bg-[#FFF0EC]/96 border-[#D9534F]'
           : 'bg-[#FFFDF7]/95 border-[#2D231E]'
       }`}
       aria-label={`${label}: ${value} percent${isLow ? ', needs care' : ''}`}
     >
       <div className="shrink-0">{icon}</div>
-      <div className="min-w-[54px] sm:min-w-[78px]">
+      <div className="min-w-[48px] sm:min-w-[74px]">
         <div className="flex items-center justify-between gap-1.5 text-[10px] sm:text-[11px] font-bold leading-none text-[#2D231E]">
           <span>{label}</span>
           <span className={`tabular-nums ${isLow ? 'text-[#C93C38]' : ''}`}>
@@ -310,13 +310,16 @@ export const CareHudAndDock: React.FC<CareHudAndDockProps> = ({
   }, []);
 
   const ringCircumference = 2 * Math.PI * 16;
+  const isCoinJarFull = coins >= 100;
+  const coinJarFillHeight =
+    coins <= 0 ? 3 : Math.max(4, Math.min(20, (Math.min(coins, 100) / 100) * 20));
 
   return (
-    <div className="fixed inset-0 z-30 pointer-events-none flex flex-col justify-between p-2.5 sm:p-4">
+    <div className="fixed inset-0 z-30 pointer-events-none flex flex-col justify-between p-2 sm:p-3.5">
       {/* TOP PERIMETER HUD */}
-      <div className="flex flex-wrap items-start justify-between gap-2 pointer-events-none">
+      <div className="flex flex-wrap items-start justify-between gap-1.5 sm:gap-2 pointer-events-none">
         {/* Left: 4 Care Meters */}
-        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 pointer-events-auto">
+        <div className="flex flex-wrap items-center gap-1 sm:gap-1.5 pointer-events-auto">
           <MeterBar
             label="Hunger"
             value={meters.hunger}
@@ -354,19 +357,22 @@ export const CareHudAndDock: React.FC<CareHudAndDockProps> = ({
               onOpenRename();
             }}
             aria-label={`Rename ${petName}`}
-            className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-2xl bg-[#FFFDF7]/95 border-2 border-[#2D231E] font-display font-bold text-[#2D231E] hover:bg-[#FAF1E1] transition-colors cursor-pointer whitespace-nowrap"
+            className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-2xl bg-[#FFFDF7]/95 backdrop-blur-[2px] border-2 border-[#2D231E] shadow-[0_2px_0_rgba(45,35,30,0.16)] font-display font-bold text-[#2D231E] hover:bg-[#FAF1E1] active:scale-95 transition-all duration-150 cursor-pointer whitespace-nowrap"
           >
             <span>{petName}</span>
             <Pencil className="w-3.5 h-3.5 text-[#6B574A]" aria-hidden="true" />
           </button>
 
-          {/* Visual Star / Coin Jar Badge that fills and sparkles as coins grow */}
+          {/* Visual Star / Coin Jar Badge that fills and glows warmly once >= 100 */}
           <div
             data-testid="coin-counter"
+            data-jar-full={isCoinJarFull ? 'true' : 'false'}
             aria-label={`${coins} coins`}
-            className={`relative flex items-center gap-1.5 px-2.5 sm:px-3 py-1 rounded-2xl bg-[#FFFDF7]/96 border-[2.5px] border-[#2D231E] shadow-[0_3px_0_rgba(45,35,30,0.2)] font-display font-bold text-[#B87412] tabular-nums whitespace-nowrap transition-transform duration-200 ${
-              coinBump ? 'scale-115 bg-[#FFF4CC]' : 'scale-100'
-            }`}
+            className={`relative flex items-center gap-1.5 px-2.5 sm:px-3 py-1 rounded-2xl backdrop-blur-[2px] border-[2.5px] border-[#2D231E] font-display font-bold text-[#B87412] tabular-nums whitespace-nowrap transition-all duration-200 ${
+              isCoinJarFull
+                ? 'bg-[#FFF6D6]/98 shadow-[0_3px_0_rgba(45,35,30,0.22),0_0_14px_rgba(255,212,74,0.72)] ring-2 ring-[#FFD44A]/70'
+                : 'bg-[#FFFDF7]/96 shadow-[0_3px_0_rgba(45,35,30,0.2)]'
+            } ${coinBump ? 'scale-115 bg-[#FFF4CC]' : 'scale-100'}`}
           >
             <svg viewBox="0 0 28 32" className="w-6 h-7 shrink-0" aria-hidden="true">
               <defs>
@@ -378,15 +384,15 @@ export const CareHudAndDock: React.FC<CareHudAndDockProps> = ({
               <rect x="7" y="2" width="14" height="5" rx="2" fill="#F4715E" stroke="#2D231E" strokeWidth="2" />
               {/* Glass jar body */}
               <rect x="4" y="7" width="20" height="22" rx="6" fill="#FFF9E6" stroke="#2D231E" strokeWidth="2.2" />
-              {/* Golden star-coin liquid fill that grows with earned coins */}
+              {/* Golden star-coin liquid fill that stays full at coins >= 100 */}
               <g clipPath="url(#coinJarClip)">
                 <rect
                   data-testid="coin-jar-fill"
                   x="4"
-                  y={29 - Math.max(4, Math.min(20, ((coins % 100 === 0 && coins > 0 ? 100 : coins % 100) / 100) * 20))}
+                  y={29 - coinJarFillHeight}
                   width="20"
                   height="22"
-                  fill="#FFD44A"
+                  fill={isCoinJarFull ? '#FFCC33' : '#FFD44A'}
                 />
                 <path
                   d="M14 14 L15.4 17.2 L18.8 17.6 L16.2 19.8 L17 23 L14 21.3 L11 23 L11.8 19.8 L9.2 17.6 L12.6 17.2 Z"
@@ -418,7 +424,7 @@ export const CareHudAndDock: React.FC<CareHudAndDockProps> = ({
             }}
             aria-label={muted ? 'Unmute sound' : 'Mute sound'}
             title="Mute [M]"
-            className="w-9 h-9 sm:w-10 sm:h-10 rounded-2xl bg-[#FFFDF7]/95 border-2 border-[#2D231E] flex items-center justify-center hover:bg-[#FAF1E1] cursor-pointer shrink-0"
+            className="w-9 h-9 sm:w-10 sm:h-10 rounded-2xl bg-[#FFFDF7]/95 backdrop-blur-[2px] border-2 border-[#2D231E] shadow-[0_2px_0_rgba(45,35,30,0.16)] flex items-center justify-center hover:bg-[#FAF1E1] active:scale-95 transition-all duration-150 cursor-pointer shrink-0"
           >
             {muted ? (
               <SoundOffIcon className="w-5 h-5" />
@@ -445,7 +451,7 @@ export const CareHudAndDock: React.FC<CareHudAndDockProps> = ({
                 if (holdStartRef.current !== null) cancelExitHold(true);
               }}
               onContextMenu={(e) => e.preventDefault()}
-              className="relative w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-[#FFFDF7]/95 border-2 border-[#2D231E] flex items-center justify-center hover:bg-[#FAF1E1] cursor-pointer shrink-0 touch-none"
+              className="relative w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-[#FFFDF7]/95 backdrop-blur-[2px] border-2 border-[#2D231E] shadow-[0_2px_0_rgba(45,35,30,0.16)] flex items-center justify-center hover:bg-[#FAF1E1] active:scale-95 transition-all duration-150 cursor-pointer shrink-0 touch-none"
             >
               <svg
                 viewBox="0 0 38 38"
@@ -484,16 +490,16 @@ export const CareHudAndDock: React.FC<CareHudAndDockProps> = ({
       </div>
 
       {/* BRIEF FRIENDLY CAPTION BUBBLE ABOVE PIP */}
-      <div className="flex-1 flex flex-col items-center justify-start pt-1.5 sm:pt-2.5 pointer-events-none">
+      <div className="flex-1 flex flex-col items-center justify-start pt-1 sm:pt-2 pointer-events-none">
         <div
           data-testid="pet-speech-bubble"
-          className="relative max-w-md px-4 sm:px-5 py-2 sm:py-2.5 rounded-3xl bg-[#FFFDF7]/94 border-[2.5px] border-[#2D231E] shadow-[0_4px_0_rgba(45,35,30,0.2)] animate-pop-in text-center"
+          className="relative max-w-[90vw] sm:max-w-md px-3.5 sm:px-5 py-1.5 sm:py-2 rounded-3xl bg-[#FFFDF7]/95 backdrop-blur-[2px] border-[2.5px] border-[#2D231E] shadow-[0_4px_0_rgba(45,35,30,0.2)] animate-pop-in text-center"
         >
           <div
             aria-hidden="true"
             className="hidden sm:block absolute left-1/2 -bottom-[9px] -translate-x-1/2 w-3.5 h-3.5 bg-[#FFFDF7] border-r-[2.5px] border-b-[2.5px] border-[#2D231E] rotate-45"
           />
-          <p className="font-display text-sm sm:text-base font-semibold text-[#2D231E] leading-snug">
+          <p className="font-display text-xs sm:text-base font-semibold text-[#2D231E] leading-snug">
             {speechText}
           </p>
         </div>
@@ -502,7 +508,7 @@ export const CareHudAndDock: React.FC<CareHudAndDockProps> = ({
         {activeMode === 'tickle' && (
           <div
             data-testid="tickle-combo-meter"
-            className="mt-2 inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#FFFDF7]/92 border-2 border-[#2D231E] shadow-sm"
+            className="mt-1.5 inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#FFFDF7]/94 backdrop-blur-[2px] border-2 border-[#2D231E] shadow-sm"
           >
             <span className="font-display text-[11px] font-bold text-[#6B574A]">
               Tap Pip!
@@ -532,7 +538,7 @@ export const CareHudAndDock: React.FC<CareHudAndDockProps> = ({
       </div>
 
       {/* BOTTOM ACTIVITY TOOLS SLOT + SIMPLIFIED 4-BUTTON TODDLER DOCK */}
-      <div className="flex flex-col items-center gap-2 pointer-events-none">
+      <div className="flex flex-col items-center gap-1.5 sm:gap-2 pointer-events-none">
         {/* Mode-specific interactive tools (Feed / Bath / Play) */}
         {children}
 
@@ -540,9 +546,9 @@ export const CareHudAndDock: React.FC<CareHudAndDockProps> = ({
         <nav
           aria-label="Care modes"
           data-testid="bottom-dock"
-          className="pointer-events-auto w-full max-w-xl rounded-[32px] bg-[#FFFDF7]/96 border-[3px] border-[#2D231E] shadow-[0_7px_0_rgba(45,35,30,0.3)] p-2 sm:p-2.5"
+          className="pointer-events-auto w-full max-w-xl rounded-[30px] sm:rounded-[32px] bg-[#FFFDF7]/96 backdrop-blur-[2px] border-[3px] border-[#2D231E] shadow-[0_7px_0_rgba(45,35,30,0.3)] p-1.5 sm:p-2.5"
         >
-          <div className="grid grid-cols-4 gap-2 sm:gap-3">
+          <div className="grid grid-cols-4 gap-1.5 sm:gap-3">
             {DOCK_BUTTONS.map((btn) => {
               const isActive = activeMode === btn.mode;
               const isShimmering = shimmerMode === btn.mode && !isActive;
@@ -557,7 +563,7 @@ export const CareHudAndDock: React.FC<CareHudAndDockProps> = ({
                     e.currentTarget.blur();
                     onSelectMode(btn.mode);
                   }}
-                  className={`relative overflow-hidden flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-2 min-h-[66px] sm:min-h-[72px] px-2 sm:px-3.5 py-2 rounded-[26px] font-display text-sm sm:text-base font-bold border-[3px] border-[#2D231E] transition-all duration-150 cursor-pointer touch-manipulation select-none active:scale-90 active:translate-y-[3px] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#F5A623] ${
+                  className={`relative overflow-hidden flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-2 min-h-[62px] sm:min-h-[72px] px-1.5 sm:px-3.5 py-1.5 sm:py-2 rounded-[24px] sm:rounded-[26px] font-display text-xs sm:text-base font-bold border-[3px] border-[#2D231E] transition-all duration-150 cursor-pointer touch-manipulation select-none active:scale-95 active:translate-y-[2px] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#F5A623] ${
                     isActive
                       ? `${btn.activeBg} -translate-y-1.5 shadow-[0_6px_0_#2D231E] ring-4 ${btn.ringColor}`
                       : `${btn.idleBg} shadow-[0_4px_0_#2D231E] hover:-translate-y-0.5`

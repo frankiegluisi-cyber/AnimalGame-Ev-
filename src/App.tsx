@@ -38,8 +38,10 @@ import { soundFx } from './game/soundFx';
 import {
   PipCharacterRig,
   type ActiveEatingFood,
+  type ActivePlayedToy,
   type BathFoamSpot,
   type BathSmudge,
+  type PlayedToyVariant,
 } from './components/PipCharacterRig';
 import { TitleOverlay } from './components/TitleOverlay';
 import { CareHudAndDock, type VoiceStatus } from './components/CareHudAndDock';
@@ -259,6 +261,8 @@ export default function App() {
   const [isAccessoryHovering, setIsAccessoryHovering] = useState(false);
   const [activeEatingFood, setActiveEatingFood] =
     useState<ActiveEatingFood | null>(null);
+  const [activePlayedToy, setActivePlayedToy] =
+    useState<ActivePlayedToy | null>(null);
 
   // Bath Mode State (Smudges + Foam + Water Toggle + Poppable Wand Bubbles)
   const [bathSmudges, setBathSmudges] = useState<BathSmudge[]>(() =>
@@ -273,7 +277,7 @@ export default function App() {
 
   // Step 2: Enchanted Transparent Guiding Line (Once Per Interaction Segment)
   const [activeGuide, setActiveGuide] = useState<GuideSegment | null>(null);
-  const [playSubMode, setPlaySubMode] = useState<PlaySubMode>('shapes');
+  const [playSubMode, setPlaySubMode] = useState<PlaySubMode>('toys');
 
   // Step 3: Randomized Gentle Engagement Nudge ('hungry' | 'bath' | null)
   const [activeNudge, setActiveNudge] = useState<GentleNudgeKind | null>(null);
@@ -316,6 +320,8 @@ export default function App() {
   const coinIdRef = useRef(1);
   const eatingFoodIdRef = useRef(1);
   const eatingTimersRef = useRef<number[]>([]);
+  const playedToyKeyRef = useRef(1);
+  const playedToyTimersRef = useRef<number[]>([]);
   const foamIdRef = useRef(1);
   const wandBubbleIdRef = useRef(1);
   const lastWandSfxAtRef = useRef(0);
@@ -1003,6 +1009,14 @@ export default function App() {
     setActiveEatingFood(null);
   }, []);
 
+  const clearPlayedToy = useCallback(() => {
+    for (const timerId of playedToyTimersRef.current) {
+      window.clearTimeout(timerId);
+    }
+    playedToyTimersRef.current = [];
+    setActivePlayedToy(null);
+  }, []);
+
   // Clean up on unmount
   useEffect(() => {
     return () => {
@@ -1010,9 +1024,10 @@ export default function App() {
         window.clearTimeout(guideTriggerTimerRef.current);
       }
       clearEatingSequence();
+      clearPlayedToy();
       stopAllVoiceAndAudio();
     };
-  }, [clearEatingSequence, stopAllVoiceAndAudio]);
+  }, [clearEatingSequence, clearPlayedToy, stopAllVoiceAndAudio]);
 
   // === STEP 3: RANDOMIZED GENTLE ENGAGEMENT NUDGES (HUNGRY / BATH WHEN IDLE) ===
   useEffect(() => {
@@ -1165,6 +1180,7 @@ export default function App() {
       setIsToyHovering(false);
       setIsAccessoryHovering(false);
       clearEatingSequence();
+      clearPlayedToy();
 
       // Clear active gentle nudge immediately once toddler starts that activity
       if (mode === 'feed' && activeNudgeRef.current === 'hungry') {
@@ -1202,11 +1218,11 @@ export default function App() {
           triggerCue('giggle', 'silly');
           showGuideOnce('tickle', 90);
         } else if (mode === 'play') {
-          setSpeechText('Playtime party! Match shapes, toss toys, dress up, or dance!');
+          setSpeechText('Playtime party! Toss toys, match shapes, dress up, or dance!');
           triggerCue('play', 'excited');
           const sub = playSubModeRef.current;
-          if (sub === 'shapes') showGuideOnce('play_shapes', 90);
-          else if (sub === 'toys') showGuideOnce('play_toys', 90);
+          if (sub === 'toys') showGuideOnce('play_toys', 90);
+          else if (sub === 'shapes') showGuideOnce('play_shapes', 90);
           else if (sub === 'dressup') showGuideOnce('play_dressup', 90);
         }
       }
@@ -1217,6 +1233,7 @@ export default function App() {
       showGuideOnce,
       scheduleResumeListening,
       clearEatingSequence,
+      clearPlayedToy,
     ]
   );
 
@@ -1224,15 +1241,18 @@ export default function App() {
     (tab: PlaySubMode) => {
       setPlaySubMode(tab);
       dismissGuide();
-      if (tab === 'shapes') showGuideOnce('play_shapes', 90);
-      else if (tab === 'toys') showGuideOnce('play_toys', 90);
+      if (tab !== 'toys') {
+        clearPlayedToy();
+      }
+      if (tab === 'toys') showGuideOnce('play_toys', 90);
+      else if (tab === 'shapes') showGuideOnce('play_shapes', 90);
       else if (tab === 'dressup') showGuideOnce('play_dressup', 90);
       else if (tab === 'dance') {
         setSpeechText('Boogie time! Tap a musical star pad to make me twirl, hop, or toot!');
         triggerCue('dance_hop', 'excited');
       }
     },
-    [dismissGuide, showGuideOnce, triggerCue]
+    [dismissGuide, clearPlayedToy, showGuideOnce, triggerCue]
   );
 
   // === STEP 3: FEED MODE (DRAG-AND-DROP + VISIBLE 3-BITE EATING + RAINBOW ICE CREAM SHIVER) ===
@@ -1633,12 +1653,23 @@ export default function App() {
     (toy: SillyToyItem, x: number, y: number) => {
       dismissGuide();
       setIsToyHovering(false);
-      if (toy.id === 'soft_plushie') {
-        soundFx.playSqueak();
-      } else {
-        soundFx.playBoing();
-      }
+      // Rapid re-drops immediately clear any prior toy timers so zero stuck toys or overlapping SFX occur
+      clearPlayedToy();
 
+      const variant: PlayedToyVariant =
+        toy.id === 'soft_plushie'
+          ? 'cuddle'
+          : toy.id === 'ring_toss'
+            ? 'toss'
+            : 'bounce';
+      const toyKey = playedToyKeyRef.current++;
+      const durationMs =
+        variant === 'cuddle' ? 2800 : variant === 'toss' ? 2750 : 2700;
+
+      celebrationUntilRef.current = Date.now() + durationMs + 150;
+      setActivePlayedToy({ id: toy.id, variant, key: toyKey });
+
+      // Award happiness, coins, and spoken reaction once per drop
       setSaveState((prev) => ({
         ...prev,
         meters: {
@@ -1646,12 +1677,41 @@ export default function App() {
           happiness: Math.min(100, prev.meters.happiness + 10),
         },
       }));
-
-      triggerCue('toy_flip', 'excited');
       awardCoins(8, x, y);
-      speakPipLine(`Boing-a-boing! Catch the ${toy.name.toLowerCase()}!`, 'excited');
+
+      const scheduleToyStep = (delayMs: number, fn: () => void) => {
+        const timerId = window.setTimeout(() => {
+          playedToyTimersRef.current = playedToyTimersRef.current.filter(
+            (id) => id !== timerId
+          );
+          fn();
+        }, delayMs);
+        playedToyTimersRef.current.push(timerId);
+      };
+
+      if (variant === 'bounce') {
+        soundFx.playBoing();
+        triggerCue('dance_hop', 'excited');
+        speakPipLine('Boing-a-boing! Catch the bouncy ball!', 'excited');
+        scheduleToyStep(760, () => soundFx.playBoing());
+        scheduleToyStep(1520, () => soundFx.playBoing());
+      } else if (variant === 'toss') {
+        soundFx.playBoing();
+        triggerCue('ear_flop', 'excited');
+        speakPipLine('Wheee! Ring toss sparkle spin!', 'excited');
+        scheduleToyStep(860, () => soundFx.playSparkleChime());
+      } else {
+        soundFx.playSqueak();
+        triggerCue('purr', 'happy');
+        speakPipLine('Aww, squishy cuddle plushie! So soft and cozy!', 'cozy');
+        scheduleToyStep(650, () => soundFx.playPurr());
+      }
+
+      scheduleToyStep(durationMs, () => {
+        setActivePlayedToy((prev) => (prev && prev.key === toyKey ? null : prev));
+      });
     },
-    [dismissGuide, triggerCue, awardCoins, speakPipLine]
+    [dismissGuide, clearPlayedToy, triggerCue, awardCoins, speakPipLine]
   );
 
   const handleAccessoryDrop = useCallback(
@@ -1709,6 +1769,7 @@ export default function App() {
   const handleParentExitHold = () => {
     stopAllVoiceAndAudio();
     clearEatingSequence();
+    clearPlayedToy();
     setWaterOn(false);
     setWandBubbles([]);
     soundFx.playSoftClick();
@@ -1721,6 +1782,7 @@ export default function App() {
   const handleResetGame = () => {
     stopAllVoiceAndAudio();
     clearEatingSequence();
+    clearPlayedToy();
     setWaterOn(false);
     setWandBubbles([]);
     const fresh = createInitialSaveState();
@@ -1732,6 +1794,7 @@ export default function App() {
     setActiveNudge(null);
     setSaveState(fresh);
     setActiveMode('feed');
+    setPlaySubMode('toys');
     setRoom('living');
     setBathSmudges(createInitialBathSmudges());
     setBathFoamSpots([]);
@@ -1804,6 +1867,7 @@ export default function App() {
           isAccessoryHovering={isAccessoryHovering}
           isToyHovering={isToyHovering}
           activeEatingFood={activeEatingFood}
+          activePlayedToy={activePlayedToy}
           bathSmudges={activeMode === 'bath' ? bathSmudges : []}
           bathFoamSpots={activeMode === 'bath' ? bathFoamSpots : []}
           waterOn={activeMode === 'bath' && waterOn}
@@ -1915,6 +1979,7 @@ export default function App() {
             onAccessoryHoverChange={setIsAccessoryHovering}
             onAccessoryDrop={handleAccessoryDrop}
             onDancePad={handleDancePad}
+            playSubMode={playSubMode}
             onPlayTabChange={handlePlayTabChange}
             onUserInteract={dismissGuide}
             onDraggingChange={(dragging) => {
