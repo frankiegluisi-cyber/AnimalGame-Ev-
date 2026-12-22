@@ -1,12 +1,22 @@
 import {
   computeRms,
+  createAdaptiveVadState,
   extractTrimmedPcm,
   mergePcmChunks,
   resolveMimicPlaybackRate,
+  stepAdaptiveVad,
   VOICE_MIMIC_CONFIG,
+  type AdaptiveVadState,
 } from './voiceMimicUtils';
 
 // === TYPES ===
+export type VoiceMimicMode = 'echo' | 'smart_gate';
+
+export interface VoiceMimicStartOptions {
+  mode?: VoiceMimicMode;
+  playbackRate?: number;
+}
+
 export type VoiceMimicErrorCode =
   | 'unsupported'
   | 'permission_denied'
@@ -15,8 +25,12 @@ export type VoiceMimicErrorCode =
   | 'capture_failed';
 
 export interface VoiceMimicCallbacks {
+  mode?: VoiceMimicMode;
+  playbackRate?: number;
   onListeningStart?: () => void;
   onVoiceActivity?: (level: number) => void;
+  onSpeechGateChange?: (active: boolean) => void;
+  onNoiseRejected?: () => void;
   onPlaybackStart?: () => void;
   onPlaybackEnd?: () => void;
   onNoSpeech?: () => void;
@@ -63,6 +77,8 @@ export class VoiceMimicEngine {
   private workletLoadedCtx: WeakSet<AudioContext> = new WeakSet();
   private mediaStream: MediaStream | null = null;
   private sourceNode: MediaStreamAudioSourceNode | null = null;
+  private highPassFilter: BiquadFilterNode | null = null;
+  private lowPassFilter: BiquadFilterNode | null = null;
   private workletNode: AudioWorkletNode | null = null;
   private playbackRate: number = VOICE_MIMIC_CONFIG.playbackRate;
 
@@ -76,6 +92,8 @@ export class VoiceMimicEngine {
   private noSpeechTimer: number | null = null;
   private maxRecordTimer: number | null = null;
 
+  private mode: VoiceMimicMode = 'echo';
+  private vadState: AdaptiveVadState | null = null;
   private chunks: Float32Array[] = [];
   private isStarting = false;
   private isRecording = false;
@@ -183,6 +201,22 @@ export class VoiceMimicEngine {
       }
       this.fallbackProcessor = null;
     }
+    if (this.lowPassFilter) {
+      try {
+        this.lowPassFilter.disconnect();
+      } catch {
+        // Ignore disconnect error
+      }
+      this.lowPassFilter = null;
+    }
+    if (this.highPassFilter) {
+      try {
+        this.highPassFilter.disconnect();
+      } catch {
+        // Ignore disconnect error
+      }
+      this.highPassFilter = null;
+    }
     if (this.sourceNode) {
       try {
         this.sourceNode.disconnect();
@@ -226,41 +260,66 @@ export class VoiceMimicEngine {
   }
 
   public cancelAll(): void {
+    const shouldCloseGate =
+      this.mode === 'smart_gate' && Boolean(this.vadState?.gateActive);
+    const prevCallbacks = this.activeCallbacks;
     this.sessionToken += 1;
     this.isStarting = false;
     this.isRecording = false;
+    this.heardSpeech = false;
+    this.vadState = null;
     this.chunks = [];
     this.teardownCaptureNodes();
     this.stopPlayback();
     this.activeCallbacks = null;
+    if (shouldCloseGate) {
+      prevCallbacks?.onSpeechGateChange?.(false);
+    }
   }
 
   // === PCM FRAME INGESTION & VOICE ACTIVITY DETECTION ===
   private handleCapturedFrame(frame: Float32Array): void {
     if (!this.isRecording) return;
-    this.chunks.push(frame);
+    if (this.mode === 'echo') {
+      this.chunks.push(frame);
+    }
 
     const rms = computeRms(frame);
     const level = Math.min(1, rms * 8);
     this.activeCallbacks?.onVoiceActivity?.(level);
 
     const now = performance.now();
-    if (rms >= VOICE_MIMIC_CONFIG.speechStartRms) {
-      this.heardSpeech = true;
-      this.lastSpeechAt = now;
-    } else if (this.heardSpeech) {
-      if (rms >= VOICE_MIMIC_CONFIG.silenceStopRms) {
-        this.lastSpeechAt = now;
-      } else if (now - this.lastSpeechAt >= VOICE_MIMIC_CONFIG.silenceHoldMs) {
-        this.finishAndRepeat();
-      }
+    const vad = this.vadState ?? (this.vadState = createAdaptiveVadState(now));
+    const step = stepAdaptiveVad(vad, rms, now);
+    this.heardSpeech = vad.heardSpeech;
+    this.lastSpeechAt = vad.lastSpeechAtMs;
+
+    if (step.transientRejected) {
+      this.activeCallbacks?.onNoiseRejected?.();
+    }
+    if (step.gateChangedTo !== null) {
+      this.activeCallbacks?.onSpeechGateChange?.(step.gateChangedTo);
+    }
+    if (this.mode === 'echo' && step.shouldFinish) {
+      this.finishAndRepeat();
     }
   }
 
   // === RECORDING (TAP ONCE, AUTO-STOPS AFTER SHORT PAUSE) ===
-  public async startListening(callbacks: VoiceMimicCallbacks): Promise<boolean> {
+  public async startListening(
+    callbacks: VoiceMimicCallbacks,
+    options?: VoiceMimicStartOptions
+  ): Promise<boolean> {
     this.cancelAll();
     const myToken = this.sessionToken;
+    const mode: VoiceMimicMode = options?.mode ?? callbacks.mode ?? 'echo';
+    this.mode = mode;
+    if (
+      options?.playbackRate !== undefined ||
+      callbacks.playbackRate !== undefined
+    ) {
+      this.setPlaybackRate(options?.playbackRate ?? callbacks.playbackRate);
+    }
     this.isStarting = true;
     this.activeCallbacks = callbacks;
 
@@ -310,14 +369,29 @@ export class VoiceMimicEngine {
         await ctx.resume().catch(() => {});
       }
 
+      const startedAt = performance.now();
       this.mediaStream = stream;
       this.chunks = [];
       this.isStarting = false;
       this.isRecording = true;
       this.heardSpeech = false;
-      this.lastSpeechAt = performance.now();
+      this.lastSpeechAt = startedAt;
+      this.vadState = createAdaptiveVadState(startedAt);
 
       const source = ctx.createMediaStreamSource(stream);
+      const highPass = ctx.createBiquadFilter();
+      highPass.type = 'highpass';
+      highPass.frequency.value = VOICE_MIMIC_CONFIG.highPassHz;
+      highPass.Q.value = VOICE_MIMIC_CONFIG.filterQ;
+
+      const lowPass = ctx.createBiquadFilter();
+      lowPass.type = 'lowpass';
+      lowPass.frequency.value = VOICE_MIMIC_CONFIG.lowPassHz;
+      lowPass.Q.value = VOICE_MIMIC_CONFIG.filterQ;
+
+      source.connect(highPass);
+      highPass.connect(lowPass);
+
       const silentGain = ctx.createGain();
       silentGain.gain.value = 0;
 
@@ -328,7 +402,7 @@ export class VoiceMimicEngine {
             this.handleCapturedFrame(event.data);
           }
         };
-        source.connect(worklet);
+        lowPass.connect(worklet);
         worklet.connect(silentGain);
         silentGain.connect(ctx.destination);
         this.workletNode = worklet;
@@ -340,30 +414,34 @@ export class VoiceMimicEngine {
           copy.set(input);
           this.handleCapturedFrame(copy);
         };
-        source.connect(processor);
+        lowPass.connect(processor);
         processor.connect(silentGain);
         silentGain.connect(ctx.destination);
         this.fallbackProcessor = processor;
       }
 
       this.sourceNode = source;
+      this.highPassFilter = highPass;
+      this.lowPassFilter = lowPass;
       this.silentGainNode = silentGain;
 
       callbacks.onListeningStart?.();
 
-      // Auto-reset cleanly if player stays silent
-      this.noSpeechTimer = window.setTimeout(() => {
-        if (this.isRecording && !this.heardSpeech) {
-          this.finishAndRepeat();
-        }
-      }, VOICE_MIMIC_CONFIG.noSpeechTimeoutMs);
+      if (mode === 'echo') {
+        // Auto-reset cleanly if player stays silent
+        this.noSpeechTimer = window.setTimeout(() => {
+          if (this.isRecording && !this.heardSpeech) {
+            this.finishAndRepeat();
+          }
+        }, VOICE_MIMIC_CONFIG.noSpeechTimeoutMs);
 
-      // Hard upper cap so recording always repeats promptly
-      this.maxRecordTimer = window.setTimeout(() => {
-        if (this.isRecording) {
-          this.finishAndRepeat();
-        }
-      }, VOICE_MIMIC_CONFIG.maxRecordMs);
+        // Hard upper cap so recording always repeats promptly
+        this.maxRecordTimer = window.setTimeout(() => {
+          if (this.isRecording) {
+            this.finishAndRepeat();
+          }
+        }, VOICE_MIMIC_CONFIG.maxRecordMs);
+      }
 
       return true;
     } catch (err: unknown) {
@@ -392,6 +470,10 @@ export class VoiceMimicEngine {
 
   // === INSTANT PITCH-SHIFTED VOICE COPY PLAYBACK ===
   public finishAndRepeat(): void {
+    if (this.mode === 'smart_gate') {
+      this.cancelAll();
+      return;
+    }
     if (!this.isRecording) {
       if (this.isStarting) {
         const cb = this.activeCallbacks;
@@ -403,6 +485,8 @@ export class VoiceMimicEngine {
     this.isRecording = false;
     const capturedChunks = this.chunks;
     this.chunks = [];
+    const vad = this.vadState;
+    const heardSpeech = this.heardSpeech;
     this.teardownCaptureNodes();
 
     const callbacks = this.activeCallbacks;
@@ -413,14 +497,21 @@ export class VoiceMimicEngine {
     }
 
     const merged = mergePcmChunks(capturedChunks);
+    const trimThreshold = Math.max(
+      VOICE_MIMIC_CONFIG.trimThreshold,
+      vad ? vad.stopThreshold : 0
+    );
     const trimmed = extractTrimmedPcm(
       merged,
-      VOICE_MIMIC_CONFIG.trimThreshold,
+      trimThreshold,
       VOICE_MIMIC_CONFIG.trimPadSamples,
       Math.max(1600, Math.floor(ctx.sampleRate * 0.08))
     );
 
     if (!trimmed) {
+      if (!heardSpeech && capturedChunks.length > 0) {
+        callbacks?.onNoiseRejected?.();
+      }
       callbacks?.onNoSpeech?.();
       return;
     }

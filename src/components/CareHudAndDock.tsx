@@ -50,6 +50,7 @@ interface CareHudAndDockProps {
   voiceNotice?: string | null;
   parrotEchoState?: ParrotEchoState;
   tickleProgress?: number;
+  petAnchoredCorner?: boolean;
   onSelectMode: (mode: ActiveMode) => void;
   onToggleMute: () => void;
   onToggleParrotEcho?: () => void;
@@ -221,6 +222,7 @@ export const CareHudAndDock: React.FC<CareHudAndDockProps> = ({
   voiceNotice,
   parrotEchoState = 'idle',
   tickleProgress = 0,
+  petAnchoredCorner = false,
   onSelectMode,
   onToggleMute,
   onToggleParrotEcho,
@@ -708,9 +710,15 @@ export const CareHudAndDock: React.FC<CareHudAndDockProps> = ({
         )}
       </div>
 
-      {/* SIDE-STAGE PARROT ECHO TOGGLE BUTTON (68x68+ tap target, never crowds Pip's ears or dock) */}
+      {/* SIDE-STAGE PARROT ECHO TOGGLE BUTTON (88x88 / 104x104 toddler tap target, clears anchored pose & dock) */}
       {onToggleParrotEcho && (
-        <div className="fixed left-2.5 sm:left-5 top-[46%] -translate-y-1/2 z-30 pointer-events-auto">
+        <div
+          className={`fixed left-2 sm:left-5 -translate-y-1/2 z-30 pointer-events-auto transition-[top] duration-300 ${
+            petAnchoredCorner
+              ? 'top-[58%] sm:top-[56%]'
+              : 'top-[46%] sm:top-[48%]'
+          }`}
+        >
           <button
             type="button"
             data-testid="parrot-echo-button"
@@ -725,31 +733,45 @@ export const CareHudAndDock: React.FC<CareHudAndDockProps> = ({
               e.currentTarget.blur();
               onToggleParrotEcho();
             }}
-            className={`relative flex flex-col items-center justify-center gap-0.5 min-w-[68px] min-h-[68px] sm:min-w-[78px] sm:min-h-[78px] px-2 py-2 rounded-[26px] border-[3px] border-[#2D231E] font-display text-xs sm:text-sm font-extrabold cursor-pointer touch-manipulation select-none active:scale-95 transition-all duration-150 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#F5A623] ${
+            className={`relative flex flex-col items-center justify-center gap-1 min-w-[88px] min-h-[88px] sm:min-w-[104px] sm:min-h-[104px] px-2.5 py-2.5 rounded-[30px] border-[3px] border-[#2D231E] font-display text-xs sm:text-base font-extrabold cursor-pointer touch-manipulation select-none active:scale-95 transition-all duration-150 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#F5A623] ${
               parrotEchoState === 'listening'
-                ? 'bg-[#2BA89E] text-[#FFFDF7] ring-4 ring-[#64E6DA]/80 shadow-[0_4px_0_#2D231E,0_0_22px_rgba(43,168,158,0.72)]'
+                ? 'bg-[#2BA89E] text-[#FFFDF7] ring-[6px] ring-[#64E6DA]/90 shadow-[0_5px_0_#2D231E,0_0_32px_rgba(43,168,158,0.88)]'
                 : parrotEchoState === 'talking'
-                  ? 'bg-[#F4715E] text-[#FFFDF7] ring-4 ring-[#FFE066]/85 shadow-[0_4px_0_#2D231E,0_0_24px_rgba(244,113,94,0.75)] animate-bounce'
-                  : 'bg-[#FFF4D6]/96 text-[#2D231E] shadow-[0_4px_0_#2D231E,0_0_16px_rgba(245,184,61,0.45)] hover:bg-[#FFEBB3] hover:-translate-y-0.5'
+                  ? 'bg-[#F4715E] text-[#FFFDF7] ring-[6px] ring-[#FFE066]/95 shadow-[0_5px_0_#2D231E,0_0_34px_rgba(244,113,94,0.9)] animate-bounce'
+                  : 'bg-[#FFF4D6]/96 text-[#2D231E] shadow-[0_5px_0_#2D231E,0_0_18px_rgba(245,184,61,0.5)] hover:bg-[#FFEBB3] hover:-translate-y-0.5'
             }`}
           >
             {parrotEchoState === 'listening' && (
-              <span
-                aria-hidden="true"
-                className="pointer-events-none absolute -inset-1.5 rounded-[30px] border-[3px] border-[#64E6DA] opacity-75 animate-ping"
-              />
+              <>
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute -inset-2 rounded-[36px] border-[4px] border-[#64E6DA] opacity-85 animate-ping"
+                />
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute -inset-1 rounded-[32px] bg-[#64E6DA]/25 animate-pulse"
+                />
+              </>
             )}
             {parrotEchoState === 'talking' && (
               <>
                 <span
                   aria-hidden="true"
-                  className="pointer-events-none absolute -top-2 -right-1 text-[#FFE066] text-sm font-black drop-shadow-sm"
+                  className="pointer-events-none absolute -inset-2 rounded-[36px] border-[4px] border-[#FFE066] opacity-85 animate-ping"
+                />
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute -inset-1 rounded-[32px] bg-[#FFE066]/25 animate-pulse"
+                />
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute -top-2.5 -right-1.5 text-[#FFE066] text-base font-black drop-shadow-sm"
                 >
                   ✦
                 </span>
                 <span
                   aria-hidden="true"
-                  className="pointer-events-none absolute -bottom-1.5 -left-1 text-[#FFE066] text-xs font-black drop-shadow-sm"
+                  className="pointer-events-none absolute -bottom-2 -left-1.5 text-[#FFE066] text-sm font-black drop-shadow-sm"
                 >
                   ★
                 </span>
@@ -758,7 +780,7 @@ export const CareHudAndDock: React.FC<CareHudAndDockProps> = ({
             {/* Playful Parrot & Soundwave Icon */}
             <svg
               viewBox="0 0 40 40"
-              className="w-8 h-8 sm:w-9 sm:h-9 shrink-0 relative z-10"
+              className="w-11 h-11 sm:w-12 sm:h-12 shrink-0 relative z-10"
               aria-hidden="true"
             >
               {/* Parrot head & body */}
@@ -813,7 +835,11 @@ export const CareHudAndDock: React.FC<CareHudAndDockProps> = ({
               />
             </svg>
             <span className="relative z-10 leading-none tracking-tight">
-              {parrotEchoState === 'idle' ? 'Echo!' : 'Stop!'}
+              {parrotEchoState === 'idle'
+                ? 'Echo!'
+                : parrotEchoState === 'listening'
+                  ? 'Listening!'
+                  : 'Talking!'}
             </span>
           </button>
         </div>

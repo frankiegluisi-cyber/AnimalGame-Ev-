@@ -2641,6 +2641,7 @@ export default function App() {
           voiceNotice={voiceNotice}
           parrotEchoState={parrotEchoState}
           tickleProgress={tickleProgress}
+          petAnchoredCorner={stageClearance.anchoredCorner}
           onSelectMode={handleSelectMode}
           onToggleParrotEcho={handleToggleParrotEcho}
           onToggleMute={() => {

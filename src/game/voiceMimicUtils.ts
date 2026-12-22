@@ -7,7 +7,7 @@ export const VOICE_MIMIC_CONFIG = {
   /** Slightly lower hysteresis RMS threshold for detecting end of speech. */
   silenceStopRms: 0.01,
   /** Short pause after speaking (ms) before Pip immediately copies the voice back. */
-  silenceHoldMs: 700,
+  silenceHoldMs: 480,
   /** Auto-cancel timeout (ms) if no voice is heard after tapping the mic. */
   noSpeechTimeoutMs: 5500,
   /** Safety cap on single recording length (ms). */
@@ -15,14 +15,224 @@ export const VOICE_MIMIC_CONFIG = {
   /** Amplitude threshold used to trim leading/trailing dead air before playback. */
   trimThreshold: 0.012,
   /** Soft edge padding (samples) kept around trimmed speech so words never clip. */
-  trimPadSamples: 1200,
+  trimPadSamples: 800,
   /** Target peak level for gentle gain normalization so quiet kids' voices sound clear. */
   targetPeak: 0.85,
   /** Maximum gain multiplier to avoid amplifying pure background hiss. */
   maxGain: 4.5,
   /** Minimum speech duration (samples at 44.1kHz ~= 90ms) required to repeat back. */
   minSpeechSamples: 3200,
+  /** Initial ambient noise-floor calibration window (ms) after mic opens. */
+  noiseFloorSampleMs: 200,
+  /** Minimum adaptive speech start threshold (quiet room clamp). */
+  adaptiveMinStartRms: 0.022,
+  /** Minimum adaptive speech stop threshold (quiet room clamp). */
+  adaptiveMinStopRms: 0.014,
+  /** Multiplier applied to measured noise floor for adaptive start threshold. */
+  adaptiveStartMultiplier: 2.6,
+  /** Multiplier applied to measured noise floor for adaptive stop threshold. */
+  adaptiveStopMultiplier: 1.7,
+  /** Consecutive voiced frames required to latch speech and reject brief clicks. */
+  minConsecutiveVoicedFrames: 2,
+  /** High-pass vocal bandpass cutoff (Hz) to cut AC hum and table bumps. */
+  highPassHz: 150,
+  /** Low-pass vocal bandpass cutoff (Hz) to reject high-frequency TV hiss/crinkles. */
+  lowPassHz: 4000,
+  /** Q factor for vocal bandpass BiquadFilter nodes. */
+  filterQ: 0.7,
 } as const;
+
+export interface AdaptiveVadThresholds {
+  noiseFloorRms: number;
+  startThreshold: number;
+  stopThreshold: number;
+}
+
+export interface AdaptiveVadState {
+  startedAtMs: number;
+  calibrating: boolean;
+  noiseSamples: number[];
+  noiseFloorRms: number;
+  startThreshold: number;
+  stopThreshold: number;
+  consecutiveVoicedFrames: number;
+  heardSpeech: boolean;
+  gateActive: boolean;
+  lastSpeechAtMs: number;
+}
+
+export interface AdaptiveVadStepResult {
+  heardSpeechJustLatched: boolean;
+  gateChangedTo: boolean | null;
+  transientRejected: boolean;
+  shouldFinish: boolean;
+}
+
+export function computeAdaptiveThresholds(
+  noiseFloorRms?: number
+): AdaptiveVadThresholds {
+  if (
+    typeof noiseFloorRms !== 'number' ||
+    !Number.isFinite(noiseFloorRms) ||
+    noiseFloorRms < 0
+  ) {
+    return {
+      noiseFloorRms: 0,
+      startThreshold: VOICE_MIMIC_CONFIG.speechStartRms,
+      stopThreshold: VOICE_MIMIC_CONFIG.silenceStopRms,
+    };
+  }
+  return {
+    noiseFloorRms,
+    startThreshold: Math.max(
+      VOICE_MIMIC_CONFIG.adaptiveMinStartRms,
+      noiseFloorRms * VOICE_MIMIC_CONFIG.adaptiveStartMultiplier
+    ),
+    stopThreshold: Math.max(
+      VOICE_MIMIC_CONFIG.adaptiveMinStopRms,
+      noiseFloorRms * VOICE_MIMIC_CONFIG.adaptiveStopMultiplier
+    ),
+  };
+}
+
+export function createAdaptiveVadState(
+  startedAtMs: number,
+  initialNoiseFloorRms?: number
+): AdaptiveVadState {
+  if (
+    typeof initialNoiseFloorRms === 'number' &&
+    Number.isFinite(initialNoiseFloorRms) &&
+    initialNoiseFloorRms >= 0
+  ) {
+    const thresholds = computeAdaptiveThresholds(initialNoiseFloorRms);
+    return {
+      startedAtMs,
+      calibrating: false,
+      noiseSamples: [],
+      noiseFloorRms: thresholds.noiseFloorRms,
+      startThreshold: thresholds.startThreshold,
+      stopThreshold: thresholds.stopThreshold,
+      consecutiveVoicedFrames: 0,
+      heardSpeech: false,
+      gateActive: false,
+      lastSpeechAtMs: startedAtMs,
+    };
+  }
+
+  return {
+    startedAtMs,
+    calibrating: true,
+    noiseSamples: [],
+    noiseFloorRms: 0,
+    startThreshold: VOICE_MIMIC_CONFIG.adaptiveMinStartRms,
+    stopThreshold: VOICE_MIMIC_CONFIG.adaptiveMinStopRms,
+    consecutiveVoicedFrames: 0,
+    heardSpeech: false,
+    gateActive: false,
+    lastSpeechAtMs: startedAtMs,
+  };
+}
+
+export function stepAdaptiveVad(
+  state: AdaptiveVadState,
+  rms: number,
+  nowMs: number,
+  options?: {
+    noiseFloorSampleMs?: number;
+    minConsecutiveVoicedFrames?: number;
+    silenceHoldMs?: number;
+  }
+): AdaptiveVadStepResult {
+  const sampleMs =
+    options?.noiseFloorSampleMs ?? VOICE_MIMIC_CONFIG.noiseFloorSampleMs;
+  const minConsecutive = Math.max(
+    1,
+    options?.minConsecutiveVoicedFrames ??
+      VOICE_MIMIC_CONFIG.minConsecutiveVoicedFrames
+  );
+  const silenceHoldMs =
+    options?.silenceHoldMs ?? VOICE_MIMIC_CONFIG.silenceHoldMs;
+
+  if (state.calibrating) {
+    state.noiseSamples.push(Math.max(0, rms));
+    if (nowMs - state.startedAtMs < sampleMs) {
+      return {
+        heardSpeechJustLatched: false,
+        gateChangedTo: null,
+        transientRejected: false,
+        shouldFinish: false,
+      };
+    }
+    const sorted = [...state.noiseSamples].sort((a, b) => a - b);
+    const median = sorted[Math.floor((sorted.length - 1) / 2)] ?? 0;
+    const thresholds = computeAdaptiveThresholds(median);
+    state.noiseFloorRms = thresholds.noiseFloorRms;
+    state.startThreshold = thresholds.startThreshold;
+    state.stopThreshold = thresholds.stopThreshold;
+    state.calibrating = false;
+  }
+
+  if (!state.gateActive) {
+    if (rms >= state.startThreshold) {
+      state.consecutiveVoicedFrames += 1;
+      if (state.consecutiveVoicedFrames >= minConsecutive) {
+        const wasHeard = state.heardSpeech;
+        state.heardSpeech = true;
+        state.gateActive = true;
+        state.lastSpeechAtMs = nowMs;
+        return {
+          heardSpeechJustLatched: !wasHeard,
+          gateChangedTo: true,
+          transientRejected: false,
+          shouldFinish: false,
+        };
+      }
+      return {
+        heardSpeechJustLatched: false,
+        gateChangedTo: null,
+        transientRejected: false,
+        shouldFinish: false,
+      };
+    }
+
+    const transientRejected = state.consecutiveVoicedFrames > 0;
+    state.consecutiveVoicedFrames = 0;
+    return {
+      heardSpeechJustLatched: false,
+      gateChangedTo: null,
+      transientRejected,
+      shouldFinish: false,
+    };
+  }
+
+  if (rms >= state.stopThreshold) {
+    state.lastSpeechAtMs = nowMs;
+    return {
+      heardSpeechJustLatched: false,
+      gateChangedTo: null,
+      transientRejected: false,
+      shouldFinish: false,
+    };
+  }
+
+  if (nowMs - state.lastSpeechAtMs >= silenceHoldMs) {
+    state.gateActive = false;
+    state.consecutiveVoicedFrames = 0;
+    return {
+      heardSpeechJustLatched: false,
+      gateChangedTo: false,
+      transientRejected: false,
+      shouldFinish: true,
+    };
+  }
+
+  return {
+    heardSpeechJustLatched: false,
+    gateChangedTo: null,
+    transientRejected: false,
+    shouldFinish: false,
+  };
+}
 
 export function resolveMimicPlaybackRate(petPlaybackRate?: number): number {
   if (typeof petPlaybackRate !== 'number' || !Number.isFinite(petPlaybackRate)) {

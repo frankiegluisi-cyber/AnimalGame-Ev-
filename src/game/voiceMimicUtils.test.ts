@@ -1,11 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  computeAdaptiveThresholds,
   computeRms,
+  createAdaptiveVadState,
   extractTrimmedPcm,
   findSpeechBounds,
   mergePcmChunks,
   normalizeGain,
+  resolveMimicPlaybackRate,
+  stepAdaptiveVad,
+  VOICE_MIMIC_CONFIG,
 } from './voiceMimicUtils.ts';
 
 test('computeRms calculates zero for silence and accurate amplitude for signal', () => {
@@ -59,4 +64,88 @@ test('extractTrimmedPcm returns null for pure silence or tiny clicks and returns
   assert.ok(trimmed !== null);
   assert.ok(trimmed.length < speech.length);
   assert.ok(trimmed.length >= 600);
+});
+
+test('computeAdaptiveThresholds clamps quiet rooms, scales in noisy TV rooms, and falls back on invalid input', () => {
+  const quiet = computeAdaptiveThresholds(0.003);
+  assert.equal(quiet.noiseFloorRms, 0.003);
+  assert.equal(quiet.startThreshold, 0.022);
+  assert.equal(quiet.stopThreshold, 0.014);
+
+  const noisyTv = computeAdaptiveThresholds(0.02);
+  assert.equal(noisyTv.noiseFloorRms, 0.02);
+  assert.ok(Math.abs(noisyTv.startThreshold - 0.052) < 1e-6);
+  assert.ok(Math.abs(noisyTv.stopThreshold - 0.034) < 1e-6);
+
+  for (const invalid of [undefined, Number.NaN, -0.01, Number.POSITIVE_INFINITY]) {
+    const fallback = computeAdaptiveThresholds(invalid);
+    assert.equal(fallback.noiseFloorRms, 0);
+    assert.equal(fallback.startThreshold, VOICE_MIMIC_CONFIG.speechStartRms);
+    assert.equal(fallback.stopThreshold, VOICE_MIMIC_CONFIG.silenceStopRms);
+  }
+});
+
+test('stepAdaptiveVad calibrates robustly against a single click, rejects transients, and gates toddler speech', () => {
+  // Quiet calibration window (200ms) with a single loud click outlier
+  const quietVad = createAdaptiveVadState(0);
+  assert.equal(stepAdaptiveVad(quietVad, 0.003, 0).gateChangedTo, null);
+  assert.equal(stepAdaptiveVad(quietVad, 0.004, 60).gateChangedTo, null);
+  assert.equal(stepAdaptiveVad(quietVad, 0.09, 120).gateChangedTo, null); // outlier during calibration
+  assert.equal(stepAdaptiveVad(quietVad, 0.003, 180).gateChangedTo, null);
+  const doneCal = stepAdaptiveVad(quietVad, 0.003, 210);
+  assert.equal(quietVad.calibrating, false);
+  assert.equal(quietVad.startThreshold, 0.022);
+  assert.equal(quietVad.stopThreshold, 0.014);
+  assert.equal(doneCal.gateChangedTo, null);
+
+  // Single-frame click spike is rejected
+  const spike = stepAdaptiveVad(quietVad, 0.06, 250);
+  assert.equal(spike.gateChangedTo, null);
+  assert.equal(spike.heardSpeechJustLatched, false);
+  assert.equal(quietVad.heardSpeech, false);
+  const afterSpike = stepAdaptiveVad(quietVad, 0.004, 280);
+  assert.equal(afterSpike.transientRejected, true);
+  assert.equal(afterSpike.gateChangedTo, null);
+  assert.equal(quietVad.heardSpeech, false);
+
+  // Sustained toddler speech (2 consecutive voiced frames) latches open
+  assert.equal(stepAdaptiveVad(quietVad, 0.05, 320).gateChangedTo, null);
+  const latched = stepAdaptiveVad(quietVad, 0.055, 350);
+  assert.equal(latched.heardSpeechJustLatched, true);
+  assert.equal(latched.gateChangedTo, true);
+  assert.equal(quietVad.heardSpeech, true);
+  assert.equal(quietVad.gateActive, true);
+
+  // Short pause (< 480ms) stays open; silence >= 480ms finishes cleanly
+  assert.equal(stepAdaptiveVad(quietVad, 0.005, 650).shouldFinish, false);
+  assert.equal(quietVad.gateActive, true);
+  assert.equal(stepAdaptiveVad(quietVad, 0.03, 700).shouldFinish, false); // refreshes lastSpeechAtMs
+  assert.equal(stepAdaptiveVad(quietVad, 0.005, 1100).shouldFinish, false);
+  const finished = stepAdaptiveVad(quietVad, 0.005, 1180);
+  assert.equal(finished.gateChangedTo, false);
+  assert.equal(finished.shouldFinish, true);
+  assert.equal(quietVad.gateActive, false);
+
+  // Noisy TV calibration raises thresholds above TV level
+  const tvVad = createAdaptiveVadState(0);
+  stepAdaptiveVad(tvVad, 0.02, 0);
+  stepAdaptiveVad(tvVad, 0.021, 100);
+  stepAdaptiveVad(tvVad, 0.02, 210);
+  assert.equal(tvVad.calibrating, false);
+  assert.ok(tvVad.startThreshold >= 0.052);
+  assert.ok(tvVad.stopThreshold >= 0.034);
+  assert.equal(stepAdaptiveVad(tvVad, 0.035, 250).gateChangedTo, null);
+  assert.equal(stepAdaptiveVad(tvVad, 0.035, 280).gateChangedTo, null);
+});
+
+test('resolveMimicPlaybackRate clamps extremes, falls back on invalid values, and preserves pet profiles', () => {
+  assert.equal(resolveMimicPlaybackRate(0.9), 1.15);
+  assert.equal(resolveMimicPlaybackRate(2.1), 1.58);
+  assert.equal(resolveMimicPlaybackRate(undefined), 1.38);
+  assert.equal(resolveMimicPlaybackRate(Number.NaN), 1.38);
+  assert.equal(resolveMimicPlaybackRate(Number.POSITIVE_INFINITY), 1.38);
+
+  for (const rate of [1.28, 1.33, 1.38, 1.42, 1.46]) {
+    assert.equal(resolveMimicPlaybackRate(rate), rate);
+  }
 });
