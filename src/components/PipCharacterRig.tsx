@@ -51,6 +51,7 @@ interface PipCharacterRigProps {
   animationCue: CompanionCue;
   cueToken: number;
   isSpeaking: boolean;
+  isListening?: boolean;
   isNapping: boolean;
   room: RoomScene;
   activeMode?: ActiveMode;
@@ -103,6 +104,7 @@ export const PipCharacterRig: React.FC<PipCharacterRigProps> = ({
   animationCue,
   cueToken,
   isSpeaking,
+  isListening = false,
   isNapping,
   room,
   activeMode = 'feed',
@@ -137,6 +139,12 @@ export const PipCharacterRig: React.FC<PipCharacterRigProps> = ({
   const rightFootRef = useRef<SVGGElement | null>(null);
   const pupilsRef = useRef<SVGGElement | null>(null);
   const eyelidsRef = useRef<SVGGElement | null>(null);
+  const happyEyesRef = useRef<SVGGElement | null>(null);
+  const eyeSparklesRef = useRef<SVGGElement | null>(null);
+  const leftCheekRef = useRef<SVGEllipseElement | null>(null);
+  const rightCheekRef = useRef<SVGEllipseElement | null>(null);
+  const leftBrowRef = useRef<SVGGElement | null>(null);
+  const rightBrowRef = useRef<SVGGElement | null>(null);
   const mouthOpenRef = useRef<SVGEllipseElement | null>(null);
   const shadowRef = useRef<SVGEllipseElement | null>(null);
 
@@ -145,6 +153,8 @@ export const PipCharacterRig: React.FC<PipCharacterRigProps> = ({
     emotion,
     animationCue,
     isSpeaking,
+    isListening,
+    interactive,
     isNapping,
     room,
     isFoodHovering,
@@ -157,6 +167,8 @@ export const PipCharacterRig: React.FC<PipCharacterRigProps> = ({
     emotion,
     animationCue,
     isSpeaking,
+    isListening,
+    interactive,
     isNapping,
     room,
     isFoodHovering,
@@ -176,6 +188,19 @@ export const PipCharacterRig: React.FC<PipCharacterRigProps> = ({
     lookY: 0,
     nextBlink: 2.6,
     blinkTimer: 0,
+    blinkDuration: 0.17,
+    doubleBlinkPending: false,
+    happyEyeAmount: 0,
+    blushAmount: 0,
+    curiousAmount: 0,
+    curiousDir: 1,
+    tailPhase: 0,
+    tailSpeed: 4.2,
+    tailAmp: 9,
+    welcomeWaveTimer: 0,
+    tapSquishTime: 99,
+    isListeningDom: false,
+    recentHappyBoostTimer: 0,
     ambientSpawnTimer: 0,
     waterSpawnTimer: 0,
   });
@@ -281,11 +306,65 @@ export const PipCharacterRig: React.FC<PipCharacterRigProps> = ({
     }
   };
 
+  // Trigger friendly welcome paw-wave on game start or welcome back
+  const prevInteractiveRef = useRef(false);
+  useEffect(() => {
+    if (interactive && !prevInteractiveRef.current) {
+      animStateRef.current.welcomeWaveTimer = 1.65;
+      animStateRef.current.tapSquishTime = 0;
+    }
+    prevInteractiveRef.current = interactive;
+  }, [interactive]);
+
+  // Passively detect hands-free or Parrot Echo listening state without touching App.tsx
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const syncListening = () => {
+      const voiceEl = document.querySelector('[data-testid="voice-status-indicator"]');
+      const echoEl = document.querySelector('[data-testid="parrot-echo-button"]');
+      const nextListening =
+        voiceEl?.getAttribute('data-voice-status') === 'listening' ||
+        echoEl?.getAttribute('data-echo-state') === 'listening';
+      const st = animStateRef.current;
+      if (nextListening && !st.isListeningDom) {
+        st.curiousDir = st.curiousDir >= 0 ? -1 : 1;
+      }
+      st.isListeningDom = nextListening;
+    };
+
+    syncListening();
+    const observer = new MutationObserver(syncListening);
+    observer.observe(document.body, {
+      attributes: true,
+      subtree: true,
+      attributeFilter: ['data-voice-status', 'data-echo-state'],
+    });
+    return () => observer.disconnect();
+  }, []);
+
   // Trigger cue animation & synced particles whenever cueToken increments
   useEffect(() => {
     const st = animStateRef.current;
     st.activeCue = animationCue;
     st.cueElapsed = 0;
+    st.tapSquishTime = 0;
+
+    if (
+      animationCue === 'eat' ||
+      animationCue === 'wash' ||
+      animationCue === 'jump_happy' ||
+      animationCue === 'rainbow_celebrate' ||
+      animationCue === 'play' ||
+      animationCue === 'toy_flip' ||
+      animationCue === 'dance_hop' ||
+      animationCue === 'dance_twirl' ||
+      animationCue === 'dance_toot' ||
+      animationCue === 'wave' ||
+      animationCue === 'purr' ||
+      animationCue === 'giggle'
+    ) {
+      st.recentHappyBoostTimer = 3.0;
+    }
 
     if (animationCue === 'jump_happy') {
       spawnBurst('sparkle', 10, 0.5, 0.38);
@@ -559,6 +638,8 @@ export const PipCharacterRig: React.FC<PipCharacterRigProps> = ({
       const {
         emotion: emo,
         isSpeaking: speaking,
+        isListening: listeningProp,
+        interactive: isInteractive,
         isNapping: napping,
         room: currentRoom,
         isFoodHovering: foodHover,
@@ -569,6 +650,24 @@ export const PipCharacterRig: React.FC<PipCharacterRigProps> = ({
       } = propsRef.current;
 
       st.cueElapsed += dt;
+      st.tapSquishTime += dt;
+      st.welcomeWaveTimer = Math.max(0, st.welcomeWaveTimer - dt);
+      st.recentHappyBoostTimer = Math.max(0, st.recentHappyBoostTimer - dt);
+
+      const listeningNow =
+        (listeningProp || st.isListeningDom) &&
+        isInteractive &&
+        !speaking &&
+        !napping;
+      const wantCurious =
+        listeningNow &&
+        !foodHover &&
+        !toyHover &&
+        !eatingFood &&
+        !playedToy &&
+        st.cueElapsed >= 1.85;
+      st.curiousAmount +=
+        ((wantCurious ? 1 : 0) - st.curiousAmount) * Math.min(1, dt * 5);
 
       // Continuous sparkling water droplets when Bath faucet is ON
       st.waterSpawnTimer += dt;
@@ -594,15 +693,27 @@ export const PipCharacterRig: React.FC<PipCharacterRigProps> = ({
       st.lookX += (st.pointerX - st.lookX) * Math.min(1, dt * 8);
       st.lookY += (st.pointerY - st.lookY) * Math.min(1, dt * 8);
 
-      // Periodic blinking
+      // Natural eye blinks with occasional gentle double-blinks
       st.nextBlink -= dt;
       if (st.nextBlink <= 0) {
-        st.blinkTimer = 0.16;
-        st.nextBlink = 2.6 + Math.random() * 2.8;
+        st.blinkTimer = st.blinkDuration;
+        if (st.doubleBlinkPending) {
+          st.doubleBlinkPending = false;
+          st.nextBlink = 3.0 + Math.random() * 2.8;
+        } else if (Math.random() < 0.28) {
+          st.doubleBlinkPending = true;
+          st.nextBlink = 0.28;
+        } else {
+          st.nextBlink = 2.8 + Math.random() * 2.8;
+        }
       }
       if (st.blinkTimer > 0) {
         st.blinkTimer = Math.max(0, st.blinkTimer - dt);
       }
+      const blinkAlpha =
+        st.blinkTimer > 0
+          ? Math.sin((1 - st.blinkTimer / st.blinkDuration) * Math.PI)
+          : 0;
 
       // Base breathing & idle life
       const breathe = Math.sin(t * (napping ? 1.5 : 2.6));
@@ -611,12 +722,49 @@ export const PipCharacterRig: React.FC<PipCharacterRigProps> = ({
       let bodyRot = 0;
       let scaleX = 1 - breathe * 0.014;
       let scaleY = 1 + breathe * 0.016;
-      let headRot = Math.sin(t * 1.4) * 2.4 + st.lookX * 4;
-      let leftEarRot = Math.sin(t * 2.1) * 3.5;
-      let rightEarRot = -Math.sin(t * 2.1 + 0.4) * 3.5;
-      let tailRot =
-        Math.sin(t * (emo === 'excited' || foodHover || toyHover ? 8.5 : napping ? 1.2 : 4.2)) *
-        (emo === 'excited' || foodHover || toyHover ? 16 : 9);
+      let headRot =
+        Math.sin(t * 1.4) * 2.4 +
+        st.lookX * 4 +
+        st.curiousAmount * st.curiousDir * (5.5 + Math.sin(t * 1.8) * 0.5);
+      let leftEarRot = Math.sin(t * 2.1) * 3.5 + st.curiousAmount * 7;
+      let rightEarRot = -Math.sin(t * 2.1 + 0.4) * 3.5 - st.curiousAmount * 7;
+
+      // Smooth continuous tail wag that speeds up when happy, fed, bathed, or playing
+      const targetTailSpeed = napping
+        ? 1.2
+        : emo === 'excited' ||
+            foodHover ||
+            toyHover ||
+            (playedToy && playedToy.variant !== 'cuddle')
+          ? 9.8
+          : Boolean(eatingFood) ||
+              showering ||
+              st.recentHappyBoostTimer > 0 ||
+              (currentRoom === 'bath' && st.cueElapsed < 2.2)
+            ? 8.6
+            : playedToy?.variant === 'cuddle' || emo === 'happy'
+              ? 5.6
+              : 4.2;
+      const targetTailAmp = napping
+        ? 5
+        : emo === 'excited' ||
+            foodHover ||
+            toyHover ||
+            (playedToy && playedToy.variant !== 'cuddle')
+          ? 18
+          : Boolean(eatingFood) ||
+              showering ||
+              st.recentHappyBoostTimer > 0 ||
+              (currentRoom === 'bath' && st.cueElapsed < 2.2)
+            ? 16
+            : playedToy?.variant === 'cuddle' || emo === 'happy'
+              ? 12
+              : 9;
+      st.tailSpeed += (targetTailSpeed - st.tailSpeed) * Math.min(1, dt * 5);
+      st.tailAmp += (targetTailAmp - st.tailAmp) * Math.min(1, dt * 5);
+      st.tailPhase += dt * st.tailSpeed;
+      let tailRot = Math.sin(st.tailPhase) * st.tailAmp;
+
       let leftArmRot = Math.sin(t * 2.4) * 4;
       let rightArmRot = -Math.sin(t * 2.4) * 4;
       let leftFootY = 0;
@@ -847,10 +995,12 @@ export const PipCharacterRig: React.FC<PipCharacterRigProps> = ({
             break;
           }
           case 'wave': {
-            const waveArc = Math.sin(cT * 14) * env;
-            rightArmRot = (-62 + waveArc * 22) * env;
-            headRot += 6 * env;
-            bodyY -= 5 * env;
+            const waveArc = Math.sin(cT * 15) * env;
+            rightArmRot = (-74 + waveArc * 24) * env;
+            headRot += 7 * env;
+            bodyY -= 6 * env;
+            leftEarRot += 6 * env;
+            rightEarRot -= 6 * env;
             break;
           }
           case 'chilly_shiver': {
@@ -903,11 +1053,28 @@ export const PipCharacterRig: React.FC<PipCharacterRigProps> = ({
         }
       }
 
-      // Apply direct SVG transforms
+      // Friendly raised-paw welcome wave on game start / welcome back
+      if (st.welcomeWaveTimer > 0 && !(cT < 1.85 && st.activeCue === 'wave')) {
+        const wEnv = Math.sin((st.welcomeWaveTimer / 1.65) * Math.PI);
+        const wArc = Math.sin(t * 15) * wEnv;
+        rightArmRot = rightArmRot * (1 - wEnv) + (-72 + wArc * 22) * wEnv;
+        headRot += 6 * wEnv;
+        bodyY -= 4 * wEnv;
+      }
+
+      // Springy bottom-center micro-squish on every tap/hop/pat
+      if (st.tapSquishTime < 0.55) {
+        const sq =
+          Math.exp(-st.tapSquishTime * 6.5) * Math.sin(st.tapSquishTime * 22);
+        scaleX *= 1 + sq * 0.1;
+        scaleY *= 1 - sq * 0.09;
+      }
+
+      // Apply direct SVG transforms (scale pivots at bottom center (200, 348) for plush squash & stretch)
       if (bodyGroupRef.current) {
         bodyGroupRef.current.setAttribute(
           'transform',
-          `translate(${(200 + bodyX).toFixed(2)} ${(250 + bodyY).toFixed(2)}) rotate(${bodyRot.toFixed(1)}) scale(${scaleX.toFixed(3)} ${scaleY.toFixed(3)}) translate(-200 -250)`
+          `translate(${(200 + bodyX).toFixed(2)} ${(348 + bodyY).toFixed(2)}) scale(${scaleX.toFixed(3)} ${scaleY.toFixed(3)}) translate(0 -108) rotate(${bodyRot.toFixed(1)}) translate(-200 -240)`
         );
       }
       if (headGroupRef.current) {
@@ -964,17 +1131,146 @@ export const PipCharacterRig: React.FC<PipCharacterRigProps> = ({
           `translate(${(st.lookX * 5.2).toFixed(2)} ${(st.lookY * 3.8).toFixed(2)})`
         );
       }
-      if (eyelidsRef.current) {
-        const closed =
-          napping ||
-          st.blinkTimer > 0 ||
-          ((st.activeCue === 'giggle' || st.activeCue === 'purr') &&
-            st.cueElapsed < 1.3);
-        eyelidsRef.current.setAttribute(
-          'opacity',
-          closed ? '1' : emo === 'sleepy' ? '0.6' : '0'
+
+      // Smooth curved happy eyes (^ ^) during swallow, tickle laugh, bath celebration, cuddle, and welcome
+      const wantHappyEyes =
+        !napping &&
+        (eatingFood?.biteStage === 3 ||
+          playedToy?.variant === 'cuddle' ||
+          st.welcomeWaveTimer > 0.35 ||
+          (cT < 1.45 &&
+            (st.activeCue === 'giggle' ||
+              st.activeCue === 'purr' ||
+              st.activeCue === 'nose_boop' ||
+              st.activeCue === 'rainbow_celebrate' ||
+              st.activeCue === 'wave')));
+      st.happyEyeAmount +=
+        ((wantHappyEyes ? 1 : 0) - st.happyEyeAmount) * Math.min(1, dt * 11);
+
+      if (happyEyesRef.current) {
+        happyEyesRef.current.setAttribute('opacity', st.happyEyeAmount.toFixed(3));
+        happyEyesRef.current.setAttribute(
+          'transform',
+          `translate(0 ${(-1.8 * st.happyEyeAmount).toFixed(2)})`
         );
       }
+      if (eyelidsRef.current) {
+        const lidAlpha = napping
+          ? 1
+          : Math.max(blinkAlpha, emo === 'sleepy' ? 0.55 : 0) *
+            (1 - st.happyEyeAmount);
+        eyelidsRef.current.setAttribute('opacity', lidAlpha.toFixed(3));
+      }
+
+      // Twinkling eye highlight sparkles during excitement / celebration
+      const wantSparkles =
+        !napping &&
+        st.happyEyeAmount < 0.45 &&
+        (emo === 'excited' ||
+          foodHover ||
+          toyHover ||
+          Boolean(playedToy && playedToy.variant !== 'cuddle') ||
+          (cT < 1.85 &&
+            (st.activeCue === 'jump_happy' ||
+              st.activeCue === 'rainbow_celebrate' ||
+              st.activeCue === 'play' ||
+              st.activeCue === 'dance_hop' ||
+              st.activeCue === 'dance_twirl' ||
+              st.activeCue === 'dance_toot' ||
+              st.activeCue === 'wave' ||
+              st.activeCue === 'chilly_shiver')));
+      if (eyeSparklesRef.current) {
+        const sparkleAlpha = wantSparkles
+          ? 0.78 + Math.sin(t * 8.5) * 0.22
+          : 0;
+        eyeSparklesRef.current.setAttribute('opacity', sparkleAlpha.toFixed(3));
+      }
+
+      // Warm cheek blush boost on affection, pats, tickles, cuddles, and compliments
+      const wantWarmBlush =
+        !napping &&
+        (wantHappyEyes ||
+          st.tapSquishTime < 0.7 ||
+          (cT < 1.75 &&
+            (st.activeCue === 'ear_flop' ||
+              st.activeCue === 'paw_dance' ||
+              st.activeCue === 'jump_happy' ||
+              st.activeCue === 'purr' ||
+              st.activeCue === 'giggle')));
+      st.blushAmount +=
+        ((wantWarmBlush ? 1 : 0) - st.blushAmount) * Math.min(1, dt * 6);
+      const cheekOpacity = (0.5 + st.blushAmount * 0.36).toFixed(3);
+      const cheekScale = (1 + st.blushAmount * 0.18).toFixed(3);
+      if (leftCheekRef.current) {
+        leftCheekRef.current.setAttribute('opacity', cheekOpacity);
+        leftCheekRef.current.setAttribute(
+          'transform',
+          `translate(145 193) scale(${cheekScale}) translate(-145 -193)`
+        );
+      }
+      if (rightCheekRef.current) {
+        rightCheekRef.current.setAttribute('opacity', cheekOpacity);
+        rightCheekRef.current.setAttribute(
+          'transform',
+          `translate(255 193) scale(${cheekScale}) translate(-255 -193)`
+        );
+      }
+
+      // Gentle floating eyebrows (hover lift, cuddle soften, listening perk, hungry/silly)
+      let leftBrowY = 0;
+      let rightBrowY = 0;
+      let leftBrowRot = 0;
+      let rightBrowRot = 0;
+      let browOpacity = 0.48;
+      if (foodHover || toyHover || eatingFood?.biteStage === 0) {
+        leftBrowY = -5.5;
+        rightBrowY = -5.5;
+        leftBrowRot = -5;
+        rightBrowRot = 5;
+        browOpacity = 0.92;
+      } else if (
+        playedToy?.variant === 'cuddle' ||
+        (st.activeCue === 'purr' && cT < 1.6)
+      ) {
+        leftBrowY = 1.5;
+        rightBrowY = 1.5;
+        leftBrowRot = 5;
+        rightBrowRot = -5;
+        browOpacity = 0.65;
+      } else if (st.curiousAmount > 0.05) {
+        leftBrowY = -3.8 * st.curiousAmount;
+        rightBrowY = -1.4 * st.curiousAmount;
+        leftBrowRot = -4 * st.curiousAmount;
+        rightBrowRot = 2 * st.curiousAmount;
+        browOpacity = 0.48 + 0.42 * st.curiousAmount;
+      } else if (emo === 'hungry') {
+        leftBrowY = -1;
+        rightBrowY = -1;
+        leftBrowRot = 9;
+        rightBrowRot = -9;
+        browOpacity = 0.9;
+      } else if (emo === 'silly') {
+        leftBrowY = -4.5;
+        rightBrowY = 1.5;
+        leftBrowRot = -6;
+        rightBrowRot = 4;
+        browOpacity = 0.92;
+      }
+      if (leftBrowRef.current) {
+        leftBrowRef.current.setAttribute('opacity', browOpacity.toFixed(3));
+        leftBrowRef.current.setAttribute(
+          'transform',
+          `translate(0 ${leftBrowY.toFixed(2)}) rotate(${leftBrowRot.toFixed(2)} 165 136)`
+        );
+      }
+      if (rightBrowRef.current) {
+        rightBrowRef.current.setAttribute('opacity', browOpacity.toFixed(3));
+        rightBrowRef.current.setAttribute(
+          'transform',
+          `translate(0 ${rightBrowY.toFixed(2)}) rotate(${rightBrowRot.toFixed(2)} 235 136)`
+        );
+      }
+
       if (mouthOpenRef.current) {
         mouthOpenRef.current.setAttribute('ry', mouthRy.toFixed(2));
         mouthOpenRef.current.setAttribute('opacity', mouthRy > 0.6 ? '1' : '0');
@@ -1007,6 +1303,7 @@ export const PipCharacterRig: React.FC<PipCharacterRigProps> = ({
     spot: TickleSpotId,
     e: React.MouseEvent<HTMLButtonElement>
   ) => {
+    animStateRef.current.tapSquishTime = 0;
     const rect = e.currentTarget.getBoundingClientRect();
     const cx = e.clientX || rect.left + rect.width / 2;
     const cy = e.clientY || rect.top + rect.height / 2;
@@ -1466,9 +1763,25 @@ export const PipCharacterRig: React.FC<PipCharacterRigProps> = ({
                 fill="#FFF8EC"
               />
 
-              {/* Rosy Cheeks */}
-              <ellipse cx="145" cy="193" rx="14" ry="8.5" fill="#F88B83" opacity="0.52" />
-              <ellipse cx="255" cy="193" rx="14" ry="8.5" fill="#F88B83" opacity="0.52" />
+              {/* Rosy Cheeks (warm dynamic blush on affection, pats, tickles, cuddles) */}
+              <ellipse
+                ref={leftCheekRef}
+                cx="145"
+                cy="193"
+                rx="14"
+                ry="8.5"
+                fill="#F88B83"
+                opacity="0.5"
+              />
+              <ellipse
+                ref={rightCheekRef}
+                cx="255"
+                cy="193"
+                rx="14"
+                ry="8.5"
+                fill="#F88B83"
+                opacity="0.5"
+              />
 
               {/* Expressive Eyes Base */}
               <g>
@@ -1501,25 +1814,26 @@ export const PipCharacterRig: React.FC<PipCharacterRigProps> = ({
                   <circle cx="229" cy="160" r="5" fill="#FFFFFF" />
                   <circle cx="239" cy="173" r="2.4" fill="#FFFFFF" opacity="0.85" />
 
-                  {(emotion === 'excited' || isFoodHovering) && (
-                    <>
-                      <path
-                        d="M166 159 l2 4 4 2 -4 2 -2 4 -2 -4 -4 -2 4 -2z"
-                        fill="#FFF099"
-                      />
-                      <path
-                        d="M234 159 l2 4 4 2 -4 2 -2 4 -2 -4 -4 -2 4 -2z"
-                        fill="#FFF099"
-                      />
-                    </>
-                  )}
+                  {/* Twinkling Eye Highlight Sparkles during excitement / celebration */}
+                  <g ref={eyeSparklesRef} opacity="0">
+                    <path
+                      d="M166 159 l2 4 4 2 -4 2 -2 4 -2 -4 -4 -2 4 -2z"
+                      fill="#FFF099"
+                    />
+                    <circle cx="173" cy="160" r="1.8" fill="#FFFFFF" />
+                    <path
+                      d="M234 159 l2 4 4 2 -4 2 -2 4 -2 -4 -4 -2 4 -2z"
+                      fill="#FFF099"
+                    />
+                    <circle cx="241" cy="160" r="1.8" fill="#FFFFFF" />
+                  </g>
                 </g>
 
-                {/* Eyelids for Blink / Sleepy / Giggle / Purr */}
+                {/* Soft Eyelids for Natural Blinks / Sleepy */}
                 <g ref={eyelidsRef} opacity="0">
                   <ellipse cx="166" cy="166" rx="21.5" ry="23.5" fill="#F59656" />
                   <path
-                    d="M148 168 Q166 156 184 168"
+                    d="M148 166 Q166 173 184 166"
                     stroke="#3A261B"
                     strokeWidth="4.2"
                     strokeLinecap="round"
@@ -1527,28 +1841,68 @@ export const PipCharacterRig: React.FC<PipCharacterRigProps> = ({
                   />
                   <ellipse cx="234" cy="166" rx="21.5" ry="23.5" fill="#F59656" />
                   <path
-                    d="M216 168 Q234 156 252 168"
+                    d="M216 166 Q234 173 252 166"
                     stroke="#3A261B"
                     strokeWidth="4.2"
                     strokeLinecap="round"
                     fill="none"
                   />
                 </g>
+
+                {/* Curved Happy Eyes / Joy Squints (^ ^) */}
+                <g ref={happyEyesRef} data-testid="pip-happy-eyes" opacity="0">
+                  <ellipse cx="166" cy="166" rx="21.5" ry="23.5" fill="#F59656" />
+                  <path
+                    d="M147 171 Q166 147 185 171"
+                    stroke="#3A261B"
+                    strokeWidth="4.6"
+                    strokeLinecap="round"
+                    fill="none"
+                  />
+                  <path
+                    d="M145 166 L149 169"
+                    stroke="#3A261B"
+                    strokeWidth="3"
+                    strokeLinecap="round"
+                  />
+                  <ellipse cx="234" cy="166" rx="21.5" ry="23.5" fill="#F59656" />
+                  <path
+                    d="M215 171 Q234 147 253 171"
+                    stroke="#3A261B"
+                    strokeWidth="4.6"
+                    strokeLinecap="round"
+                    fill="none"
+                  />
+                  <path
+                    d="M255 166 L251 169"
+                    stroke="#3A261B"
+                    strokeWidth="3"
+                    strokeLinecap="round"
+                  />
+                </g>
               </g>
 
-              {/* Eyebrows driven by Emotion */}
-              {emotion === 'hungry' && (
-                <g stroke="#3A261B" strokeWidth="3.8" strokeLinecap="round" fill="none">
-                  <path d="M148 138 Q162 132 176 141" />
-                  <path d="M252 138 Q238 132 224 141" />
-                </g>
-              )}
-              {emotion === 'silly' && (
-                <g stroke="#3A261B" strokeWidth="3.8" strokeLinecap="round" fill="none">
-                  <path d="M149 136 Q165 128 179 136" />
-                  <path d="M222 141 Q236 135 251 140" />
-                </g>
-              )}
+              {/* Gentle Floating Eyebrows (eager lift, cuddle soften, listening perk) */}
+              <g
+                ref={leftBrowRef}
+                opacity="0.48"
+                stroke="#3A261B"
+                strokeWidth="3.6"
+                strokeLinecap="round"
+                fill="none"
+              >
+                <path d="M149 138 Q166 131 181 138" />
+              </g>
+              <g
+                ref={rightBrowRef}
+                opacity="0.48"
+                stroke="#3A261B"
+                strokeWidth="3.6"
+                strokeLinecap="round"
+                fill="none"
+              >
+                <path d="M219 138 Q234 131 251 138" />
+              </g>
 
               {/* Cute Button Nose */}
               <path
