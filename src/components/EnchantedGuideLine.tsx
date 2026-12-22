@@ -7,6 +7,7 @@ export type GuideSegment =
   | 'tickle'
   | 'play_shapes'
   | 'play_toys'
+  | 'play_cleanup'
   | 'play_dressup'
   | 'bed_toggle';
 
@@ -154,6 +155,40 @@ function computeGuideGeometry(segment: GuideSegment): GuideGeometry | null {
       startPoint: start,
       endPoint: { x: pipMouthX, y: pipMouthY },
       accentColor: '#2BA89E',
+    };
+  }
+
+  if (segment === 'play_cleanup') {
+    const box = getCenter('[data-testid="cleanup-toy-box"]');
+    if (!box || typeof document === 'undefined') return null;
+    const toyNodes = Array.from(
+      document.querySelectorAll('[data-testid^="cleanup-toy-"]')
+    ).filter(
+      (el) => el.getAttribute('data-testid') !== 'cleanup-toy-box'
+    );
+    let nearest: { x: number; y: number } | null = null;
+    let bestDist = Infinity;
+    for (const el of toyNodes) {
+      const rect = el.getBoundingClientRect();
+      if (rect.width === 0 && rect.height === 0) continue;
+      const cx = rect.left + rect.width / 2;
+      const cy = rect.top + rect.height / 2;
+      const d = Math.hypot(box.x - cx, box.y - cy);
+      if (d < bestDist) {
+        bestDist = d;
+        nearest = { x: cx, y: cy };
+      }
+    }
+    if (!nearest) return null;
+    const lidX = box.x;
+    const lidY = box.rect.top + box.rect.height * 0.28;
+    const ctrlX = (nearest.x + lidX) / 2;
+    const ctrlY = Math.min(nearest.y, lidY) - 48;
+    return {
+      pathD: `M ${nearest.x} ${nearest.y} Q ${ctrlX} ${ctrlY} ${lidX} ${lidY}`,
+      startPoint: nearest,
+      endPoint: { x: lidX, y: lidY },
+      accentColor: '#58C472',
     };
   }
 

@@ -337,12 +337,29 @@ export function getTimeOfDayActivities(bedtimeMode: boolean): {
 export function getPetStageClearance(
   gameState: 'title' | 'playing' | 'paused',
   activeMode: ActiveMode,
-  bedtimeMode: boolean
-): { hasTray: boolean; stageClassName: string } {
+  bedtimeMode: boolean,
+  playSubMode?: 'shapes' | 'toys' | 'cleanup' | 'dressup' | 'dance'
+): { hasTray: boolean; anchoredCorner: boolean; stageClassName: string } {
   if (gameState === 'title') {
     return {
       hasTray: false,
+      anchoredCorner: false,
       stageClassName: 'md:translate-x-[18%] translate-y-[14%]',
+    };
+  }
+
+  // Slide & scale pet smoothly to left/upper-left cheer zone during Clean-Up or Shape Match
+  if (
+    gameState === 'playing' &&
+    !bedtimeMode &&
+    activeMode === 'play' &&
+    (playSubMode === 'cleanup' || playSubMode === 'shapes')
+  ) {
+    return {
+      hasTray: true,
+      anchoredCorner: true,
+      stageClassName:
+        '-translate-x-[34%] sm:-translate-x-[36%] -translate-y-[20%] sm:-translate-y-[18%] scale-[0.54] sm:scale-[0.62] pointer-events-none',
     };
   }
 
@@ -350,6 +367,7 @@ export function getPetStageClearance(
   if (hasTray) {
     return {
       hasTray: true,
+      anchoredCorner: false,
       stageClassName:
         'translate-x-0 -translate-y-[11%] sm:-translate-y-[8%] scale-[0.92] sm:scale-[0.96]',
     };
@@ -357,6 +375,7 @@ export function getPetStageClearance(
 
   return {
     hasTray: false,
+    anchoredCorner: false,
     stageClassName: 'translate-x-0 -translate-y-[4%] sm:-translate-y-[3%] scale-100',
   };
 }

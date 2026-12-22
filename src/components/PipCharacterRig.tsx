@@ -1658,6 +1658,25 @@ export const PipCharacterRig: React.FC<PipCharacterRigProps> = ({
                   </svg>
                 </span>
               )}
+            {activePlayedToy.variant !== 'cuddle' &&
+              (activePlayedToy.tapToken ?? 0) > 0 && (
+                <span
+                  key={`sparkles-${activePlayedToy.tapToken}`}
+                  aria-hidden="true"
+                  data-testid="toy-sparkle-pop"
+                  className="pointer-events-none absolute -top-3 inset-x-0 flex items-center justify-center gap-2 animate-sparkle-pop"
+                >
+                  <span className="text-base sm:text-lg text-[#FFE066] drop-shadow-[0_1px_2px_rgba(45,35,30,0.6)]">
+                    ✦
+                  </span>
+                  <span className="text-lg sm:text-xl text-[#FFFDF7] -mt-2 drop-shadow-[0_1px_2px_rgba(45,35,30,0.6)]">
+                    ★
+                  </span>
+                  <span className="text-base sm:text-lg text-[#64E6DA] drop-shadow-[0_1px_2px_rgba(45,35,30,0.6)]">
+                    ✦
+                  </span>
+                </span>
+              )}
           </button>
         )}
 

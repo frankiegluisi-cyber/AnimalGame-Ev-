@@ -201,5 +201,18 @@ test('getPetStageClearance shifts and scales Pip cleanly above open trays vs tra
 
   const bedtimeTray = getPetStageClearance('playing', 'tickle', true);
   assert.equal(bedtimeTray.hasTray, true);
+  assert.equal(bedtimeTray.anchoredCorner, false);
   assert.ok(bedtimeTray.stageClassName.includes('-translate-y-[11%]'));
+
+  const cleanupAnchor = getPetStageClearance('playing', 'play', false, 'cleanup');
+  assert.equal(cleanupAnchor.anchoredCorner, true);
+  assert.ok(cleanupAnchor.stageClassName.includes('-translate-x-[34%]'));
+  assert.ok(cleanupAnchor.stageClassName.includes('pointer-events-none'));
+
+  const shapesAnchor = getPetStageClearance('playing', 'play', false, 'shapes');
+  assert.equal(shapesAnchor.anchoredCorner, true);
+
+  const toysCenter = getPetStageClearance('playing', 'play', false, 'toys');
+  assert.equal(toysCenter.anchoredCorner, false);
+  assert.ok(toysCenter.stageClassName.includes('translate-x-0'));
 });

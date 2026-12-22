@@ -1527,11 +1527,12 @@ export default function App() {
           triggerCue('giggle', 'silly');
           showGuideOnce('tickle', 90);
         } else if (mode === 'play') {
-          setSpeechText('Playtime party! Toss toys, match shapes, dress up, or dance!');
+          setSpeechText('Playtime party! Toss toys, match shapes, dress up, dance, or clean up!');
           triggerCue('play', 'excited');
           const sub = playSubModeRef.current;
           if (sub === 'toys') showGuideOnce('play_toys', 90);
           else if (sub === 'shapes') showGuideOnce('play_shapes', 90);
+          else if (sub === 'cleanup') showGuideOnce('play_cleanup', 110);
           else if (sub === 'dressup') showGuideOnce('play_dressup', 90);
         }
       }
@@ -1556,7 +1557,11 @@ export default function App() {
       }
       if (tab === 'toys') showGuideOnce('play_toys', 90);
       else if (tab === 'shapes') showGuideOnce('play_shapes', 90);
-      else if (tab === 'dressup') showGuideOnce('play_dressup', 90);
+      else if (tab === 'cleanup') {
+        setSpeechText('Clean-up time! Drag every toy into the Toy Box!');
+        triggerCue('wave', 'happy');
+        showGuideOnce('play_cleanup', 110);
+      } else if (tab === 'dressup') showGuideOnce('play_dressup', 90);
       else if (tab === 'dance') {
         setSpeechText('Boogie time! Tap a musical star pad to make me twirl, hop, or toot!');
         triggerCue('dance_hop', 'excited');
@@ -1959,6 +1964,43 @@ export default function App() {
     [dismissGuide, awardCoins, triggerCue, speakPipLine]
   );
 
+  const handleCleanupToyDropped = useCallback(
+    (
+      toyLabel: string,
+      completedAll: boolean,
+      coinReward: number,
+      x: number,
+      y: number
+    ) => {
+      dismissGuide();
+      setSaveState((prev) => ({
+        ...prev,
+        meters: {
+          ...prev.meters,
+          happiness: Math.min(100, prev.meters.happiness + 6),
+        },
+      }));
+
+      if (completedAll) {
+        celebrationUntilRef.current = Date.now() + 2600;
+        soundFx.playCelebrate();
+        triggerCue('rainbow_celebrate', 'excited');
+        if (coinReward > 0) {
+          awardCoins(coinReward, x, Math.max(96, y - 36));
+        }
+        speakPipLine(
+          'Hooray! Every single toy is tidy in the Toy Box! What a super helper!',
+          'celebrate'
+        );
+      } else {
+        soundFx.playToyBoxPop();
+        triggerCue('jump_happy', 'excited');
+        setSpeechText(`Pop! ${toyLabel} is snug in the Toy Box!`);
+      }
+    },
+    [dismissGuide, awardCoins, triggerCue, speakPipLine]
+  );
+
   const handleToyDrop = useCallback(
     (toy: SillyToyItem, x: number, y: number) => {
       dismissGuide();
@@ -2308,7 +2350,12 @@ export default function App() {
 
   const activeBackdrop = ROOM_BACKDROPS[room];
   const smudgesRemaining = bathSmudges.filter((s) => !s.cleaned).length;
-  const stageClearance = getPetStageClearance(gameState, activeMode, bedtimeMode);
+  const stageClearance = getPetStageClearance(
+    gameState,
+    activeMode,
+    bedtimeMode,
+    playSubMode
+  );
 
   return (
     <main
@@ -2396,7 +2443,7 @@ export default function App() {
           activeMode={activeMode}
           activeNudge={activeNudge}
           equippedAccessories={saveState.equippedAccessories}
-          interactive={gameState === 'playing'}
+          interactive={gameState === 'playing' && !stageClearance.anchoredCorner}
           isFoodHovering={isFoodHovering}
           isAccessoryHovering={isAccessoryHovering}
           isToyHovering={isToyHovering}
@@ -2410,8 +2457,10 @@ export default function App() {
         />
       </div>
 
-      {/* TAP-THE-BED DAY/NIGHT INTERACTIVE HIT-ZONE (Living & Night Rooms) */}
-      {gameState === 'playing' && (room === 'living' || room === 'night') && (
+      {/* TAP-THE-BED DAY/NIGHT INTERACTIVE HIT-ZONE (Living & Night Rooms, hidden during Clean-Up) */}
+      {gameState === 'playing' &&
+        (room === 'living' || room === 'night') &&
+        !(activeMode === 'play' && playSubMode === 'cleanup') && (
         <>
           {room === 'night' && (
             <button
@@ -2610,6 +2659,7 @@ export default function App() {
               onShapeMatch={handleShapeMatch}
               onToyHoverChange={setIsToyHovering}
               onToyDrop={handleToyDrop}
+              onCleanupToyDropped={handleCleanupToyDropped}
               onAccessoryHoverChange={setIsAccessoryHovering}
               onAccessoryDrop={handleAccessoryDrop}
               onDancePad={handleDancePad}

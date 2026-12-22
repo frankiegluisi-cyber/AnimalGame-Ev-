@@ -328,6 +328,54 @@
   }
 }
 
+@keyframes toyGrabSpring {
+  0% {
+    transform: scale(1, 1);
+  }
+  30% {
+    transform: scale(1.18, 0.84);
+  }
+  65% {
+    transform: scale(0.92, 1.12);
+  }
+  100% {
+    transform: scale(1.04, 0.98);
+  }
+}
+
+@keyframes toyBoxLidBounce {
+  0% {
+    transform: rotate(0deg) translateY(0);
+  }
+  28% {
+    transform: rotate(-22deg) translateY(-10px);
+  }
+  60% {
+    transform: rotate(8deg) translateY(2px);
+  }
+  82% {
+    transform: rotate(-6deg) translateY(-3px);
+  }
+  100% {
+    transform: rotate(0deg) translateY(0);
+  }
+}
+
+@keyframes sparklePop {
+  0% {
+    opacity: 0;
+    transform: scale(0.3) rotate(-18deg);
+  }
+  35% {
+    opacity: 1;
+    transform: scale(1.22) rotate(12deg);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(0.85) translateY(-16px) rotate(32deg);
+  }
+}
+
 .animate-toy-cuddle {
   animation: toyPlushieCuddle 2.8s ease-in-out forwards;
 }
@@ -348,6 +396,18 @@
   animation: plushieHeartBurst 850ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
+.animate-toy-grab-spring {
+  animation: toyGrabSpring 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-toy-lid-bounce {
+  animation: toyBoxLidBounce 520ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-sparkle-pop {
+  animation: sparklePop 640ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-float-gentle,
   .animate-pop-in,
@@ -363,7 +423,10 @@
   .animate-egg-shake,
   .animate-toy-tap-bounce,
   .animate-toy-tap-hug,
-  .animate-plushie-heart-burst {
+  .animate-plushie-heart-burst,
+  .animate-toy-grab-spring,
+  .animate-toy-lid-bounce,
+  .animate-sparkle-pop {
     animation: none;
   }
 }

@@ -6,9 +6,18 @@ import {
 } from '../game/petEngine';
 import type { ActiveMode, DancePadId } from '../game/localCompanion';
 import { soundFx } from '../game/soundFx';
+import {
+  CLEANUP_SNAP_RADIUS_PX,
+  createCleanupToys,
+  getMagneticToyPosition,
+  isWithinToyBoxSnap,
+  markCleanupToyCleaned,
+  type CleanupToyItem,
+  type CleanupToyKind,
+} from '../game/cleanupGame';
 
 // === TYPES ===
-export type PlaySubMode = 'shapes' | 'toys' | 'dressup' | 'dance';
+export type PlaySubMode = 'shapes' | 'toys' | 'cleanup' | 'dressup' | 'dance';
 
 export interface DressUpDragItem {
   id:
@@ -83,6 +92,13 @@ interface DraggableCareToolsProps {
   ) => void;
   onToyHoverChange: (hovering: boolean) => void;
   onToyDrop: (toy: SillyToyItem, x: number, y: number) => void;
+  onCleanupToyDropped?: (
+    toyLabel: string,
+    completedAll: boolean,
+    coinReward: number,
+    x: number,
+    y: number
+  ) => void;
   onAccessoryHoverChange: (hovering: boolean) => void;
   onAccessoryDrop: (item: DressUpDragItem, x: number, y: number) => void;
   onDancePad: (pad: DancePadId, x: number, y: number) => void;
@@ -269,31 +285,122 @@ export function ToySvg({
   if (id === 'bouncy_ball') {
     return (
       <svg viewBox="0 0 64 64" className={className} aria-hidden="true">
-        <circle cx="32" cy="32" r="22" fill="#F4715E" stroke="#2D231E" strokeWidth="3.2" />
-        <path d="M12 26 Q32 36 52 26" stroke="#FFE07D" strokeWidth="6" fill="none" />
-        <path d="M16 42 Q32 48 48 42" stroke="#53D2DC" strokeWidth="5" fill="none" />
-        <circle cx="23" cy="20" r="4" fill="#FFFFFF" opacity="0.65" />
+        <defs>
+          <radialGradient id="ballGrad" cx="34%" cy="28%" r="68%">
+            <stop offset="0%" stopColor="#FF9A8B" />
+            <stop offset="55%" stopColor="#F4715E" />
+            <stop offset="100%" stopColor="#C94536" />
+          </radialGradient>
+        </defs>
+        <ellipse cx="32" cy="56" rx="16" ry="3.5" fill="#2D231E" opacity="0.16" />
+        <circle cx="32" cy="31" r="22" fill="url(#ballGrad)" stroke="#2D231E" strokeWidth="3.2" />
+        <path d="M12 25 Q32 37 52 25" stroke="#FFE07D" strokeWidth="6.5" strokeLinecap="round" fill="none" />
+        <path d="M15 41 Q32 48 49 41" stroke="#53D2DC" strokeWidth="5.5" strokeLinecap="round" fill="none" />
+        {/* Star emblem & glossy cartoon rim highlights */}
+        <path
+          d="M32 16 L34 21 L39 21.5 L35.2 24.8 L36.4 29.5 L32 27 L27.6 29.5 L28.8 24.8 L25 21.5 L30 21 Z"
+          fill="#FFF9D6"
+          stroke="#2D231E"
+          strokeWidth="1.5"
+          strokeLinejoin="round"
+        />
+        <ellipse cx="22" cy="19" rx="5.2" ry="3" transform="rotate(-28 22 19)" fill="#FFFFFF" opacity="0.72" />
+        <circle cx="17.5" cy="25" r="2" fill="#FFFFFF" opacity="0.55" />
       </svg>
     );
   }
   if (id === 'ring_toss') {
     return (
       <svg viewBox="0 0 64 64" className={className} aria-hidden="true">
-        <circle cx="32" cy="32" r="20" fill="none" stroke="#2BA89E" strokeWidth="11" />
-        <circle cx="32" cy="32" r="25" fill="none" stroke="#2D231E" strokeWidth="3" />
-        <circle cx="32" cy="32" r="14.5" fill="none" stroke="#2D231E" strokeWidth="3" />
+        <defs>
+          <linearGradient id="ringGrad" x1="15%" y1="10%" x2="85%" y2="90%">
+            <stop offset="0%" stopColor="#6CE5DC" />
+            <stop offset="50%" stopColor="#2BA89E" />
+            <stop offset="100%" stopColor="#1B7A72" />
+          </linearGradient>
+        </defs>
+        <ellipse cx="32" cy="56" rx="17" ry="3.5" fill="#2D231E" opacity="0.15" />
+        <circle cx="32" cy="31" r="20" fill="none" stroke="url(#ringGrad)" strokeWidth="11.5" />
+        {/* Candy-stripe accent ticks */}
+        <path d="M16 20 A19 19 0 0 1 28 12" fill="none" stroke="#FFE07D" strokeWidth="5" strokeLinecap="round" />
+        <path d="M47 42 A19 19 0 0 1 35 50" fill="none" stroke="#FF9E8E" strokeWidth="5" strokeLinecap="round" />
+        <circle cx="32" cy="31" r="25.2" fill="none" stroke="#2D231E" strokeWidth="3.1" />
+        <circle cx="32" cy="31" r="14.2" fill="none" stroke="#2D231E" strokeWidth="3.1" />
+        <path d="M19 18 A20 20 0 0 1 27 13" fill="none" stroke="#FFFFFF" strokeWidth="2.4" strokeLinecap="round" opacity="0.8" />
       </svg>
     );
   }
   return (
     <svg viewBox="0 0 64 64" className={className} aria-hidden="true">
-      <circle cx="20" cy="19" r="7" fill="#B593F0" stroke="#2D231E" strokeWidth="3" />
-      <circle cx="44" cy="19" r="7" fill="#B593F0" stroke="#2D231E" strokeWidth="3" />
-      <circle cx="32" cy="34" r="18" fill="#CBB3F7" stroke="#2D231E" strokeWidth="3.2" />
-      <circle cx="26" cy="31" r="2.6" fill="#2D231E" />
-      <circle cx="38" cy="31" r="2.6" fill="#2D231E" />
-      <ellipse cx="32" cy="38" rx="6" ry="4.5" fill="#FFFDF7" />
-      <circle cx="32" cy="36.5" r="2" fill="#F4715E" />
+      <defs>
+        <radialGradient id="plushGrad" cx="38%" cy="30%" r="68%">
+          <stop offset="0%" stopColor="#E4D6FF" />
+          <stop offset="62%" stopColor="#CBB3F7" />
+          <stop offset="100%" stopColor="#9B7CD8" />
+        </radialGradient>
+      </defs>
+      <ellipse cx="32" cy="56" rx="16" ry="3.5" fill="#2D231E" opacity="0.15" />
+      {/* Round teddy ears with soft inner pink */}
+      <circle cx="19" cy="18" r="8" fill="#B593F0" stroke="#2D231E" strokeWidth="3" />
+      <circle cx="19" cy="18" r="4" fill="#FFBED4" />
+      <circle cx="45" cy="18" r="8" fill="#B593F0" stroke="#2D231E" strokeWidth="3" />
+      <circle cx="45" cy="18" r="4" fill="#FFBED4" />
+      {/* Plushie head */}
+      <circle cx="32" cy="34" r="18.5" fill="url(#plushGrad)" stroke="#2D231E" strokeWidth="3.2" />
+      {/* Rosy cheeks */}
+      <ellipse cx="21.5" cy="37" rx="3.4" ry="2.2" fill="#FF98B5" opacity="0.72" />
+      <ellipse cx="42.5" cy="37" rx="3.4" ry="2.2" fill="#FF98B5" opacity="0.72" />
+      {/* Shiny button eyes */}
+      <circle cx="25.5" cy="30.5" r="2.9" fill="#2D231E" />
+      <circle cx="24.6" cy="29.5" r="1" fill="#FFFFFF" />
+      <circle cx="38.5" cy="30.5" r="2.9" fill="#2D231E" />
+      <circle cx="37.6" cy="29.5" r="1" fill="#FFFFFF" />
+      {/* Cozy snout & smile */}
+      <ellipse cx="32" cy="38.5" rx="6.8" ry="5" fill="#FFFDF7" stroke="#2D231E" strokeWidth="1.6" />
+      <ellipse cx="32" cy="36.5" rx="2.4" ry="1.8" fill="#F4715E" />
+      <path d="M29.5 40 Q32 42.5 34.5 40" stroke="#2D231E" strokeWidth="1.8" strokeLinecap="round" fill="none" />
+      {/* Cute little neck bow */}
+      <path d="M32 51 L25 48 L25 54 Z M32 51 L39 48 L39 54 Z" fill="#FFD44A" stroke="#2D231E" strokeWidth="2" strokeLinejoin="round" />
+      <circle cx="32" cy="51" r="2.5" fill="#F4715E" stroke="#2D231E" strokeWidth="1.8" />
+    </svg>
+  );
+}
+
+function CleanupToyArtwork({
+  kind,
+  className = 'w-14 h-14 sm:w-16 sm:h-16',
+}: {
+  kind: CleanupToyKind;
+  className?: string;
+}) {
+  if (kind === 'bouncy_ball' || kind === 'ring_toss' || kind === 'soft_plushie') {
+    return <ToySvg id={kind} className={className} />;
+  }
+  if (kind === 'star_block') {
+    return (
+      <svg viewBox="0 0 64 64" className={className} aria-hidden="true">
+        <ellipse cx="32" cy="56" rx="16" ry="3.5" fill="#2D231E" opacity="0.16" />
+        <rect x="11" y="12" width="42" height="40" rx="10" fill="#FFE066" stroke="#2D231E" strokeWidth="3.2" />
+        <rect x="16" y="17" width="32" height="30" rx="6" fill="#FFF5C2" stroke="#E0A122" strokeWidth="2" />
+        <path
+          d="M32 21 L35.2 28 L43 28.8 L37 33.8 L38.8 41.5 L32 37.4 L25.2 41.5 L27 33.8 L21 28.8 L28.8 28 Z"
+          fill="#F4715E"
+          stroke="#2D231E"
+          strokeWidth="2.2"
+          strokeLinejoin="round"
+        />
+      </svg>
+    );
+  }
+  return (
+    <svg viewBox="0 0 64 64" className={className} aria-hidden="true">
+      <ellipse cx="32" cy="56" rx="16" ry="3.5" fill="#2D231E" opacity="0.16" />
+      <path d="M12 39 C12 29, 24 29, 32 32 C41 34, 49 30, 52 39 C52 48, 42 52, 29 52 C17 52, 12 47, 12 39 Z" fill="#FFD43B" stroke="#2D231E" strokeWidth="3.2" />
+      <circle cx="38" cy="24" r="11" fill="#FFD43B" stroke="#2D231E" strokeWidth="3.2" />
+      <path d="M48 22 L57 25 L48 29 Z" fill="#F4715E" stroke="#2D231E" strokeWidth="2.5" strokeLinejoin="round" />
+      <circle cx="40.5" cy="21.5" r="2.4" fill="#2D231E" />
+      <circle cx="39.8" cy="20.7" r="0.8" fill="#FFFFFF" />
+      <path d="M21 38 Q28 43 36 39" fill="none" stroke="#E5A218" strokeWidth="2.6" strokeLinecap="round" />
     </svg>
   );
 }
@@ -373,6 +480,7 @@ export const DraggableCareTools: React.FC<DraggableCareToolsProps> = ({
   onShapeMatch,
   onToyHoverChange,
   onToyDrop,
+  onCleanupToyDropped,
   onAccessoryHoverChange,
   onAccessoryDrop,
   onDancePad,
@@ -383,28 +491,55 @@ export const DraggableCareTools: React.FC<DraggableCareToolsProps> = ({
 }) => {
   // Active drag state rendered in fixed viewport overlay for silky 60fps pointer drags
   const [dragging, setDragging] = useState<{
-    kind: 'food' | 'sponge' | 'duck' | 'wand' | 'shape' | 'toy' | 'dressup';
+    kind:
+      | 'food'
+      | 'sponge'
+      | 'duck'
+      | 'wand'
+      | 'shape'
+      | 'toy'
+      | 'cleanup'
+      | 'dressup';
     id: string;
     x: number;
     y: number;
+    snapped?: boolean;
   } | null>(null);
   const [wiggleId, setWiggleId] = useState<string | null>(null);
+  const [sparklePopId, setSparklePopId] = useState<string | null>(null);
 
-  // Play mode sub-tab + Shape Match set state (Toys is the default first Play tab)
+  // Play mode sub-tab + Shape Match + Clean-Up mini-game state
   const [internalPlayTab, setInternalPlayTab] = useState<PlaySubMode>('toys');
   const playTab = playSubMode ?? internalPlayTab;
   const [shapeSetIdx, setShapeSetIdx] = useState(0);
   const [matchedShapes, setMatchedShapes] = useState<string[]>([]);
+
+  const [cleanupRound, setCleanupRound] = useState(0);
+  const [cleanupToys, setCleanupToys] = useState<CleanupToyItem[]>(() =>
+    createCleanupToys(0)
+  );
+  const [toyBoxHovered, setToyBoxHovered] = useState(false);
+  const [toyBoxLidBounceToken, setToyBoxLidBounceToken] = useState(0);
+  const [cleanupConfettiToken, setCleanupConfettiToken] = useState(0);
 
   const lastScrubAtRef = useRef(0);
   const lastWandTrailAtRef = useRef(0);
 
   const startDrag = (
     next: {
-      kind: 'food' | 'sponge' | 'duck' | 'wand' | 'shape' | 'toy' | 'dressup';
+      kind:
+        | 'food'
+        | 'sponge'
+        | 'duck'
+        | 'wand'
+        | 'shape'
+        | 'toy'
+        | 'cleanup'
+        | 'dressup';
       id: string;
       x: number;
       y: number;
+      snapped?: boolean;
     }
   ) => {
     onUserInteract?.();
@@ -414,7 +549,23 @@ export const DraggableCareTools: React.FC<DraggableCareToolsProps> = ({
 
   const stopDrag = () => {
     onDraggingChange?.(false);
+    setToyBoxHovered(false);
     setDragging(null);
+  };
+
+  const triggerSparklePop = (id: string) => {
+    setSparklePopId(id);
+    window.setTimeout(() => {
+      setSparklePopId((curr) => (curr === id ? null : curr));
+    }, 640);
+  };
+
+  const handleResetCleanup = () => {
+    soundFx.playSparkleChime();
+    const nextRound = cleanupRound + 1;
+    setCleanupRound(nextRound);
+    setCleanupToys(createCleanupToys(nextRound));
+    setToyBoxHovered(false);
   };
 
   const selectPlayTab = (tab: PlaySubMode) => {
@@ -623,6 +774,7 @@ export const DraggableCareTools: React.FC<DraggableCareToolsProps> = ({
     e.preventDefault();
     e.currentTarget.setPointerCapture?.(e.pointerId);
     soundFx.playSoftClick();
+    triggerSparklePop(`toy-${toy.id}`);
     startDrag({ kind: 'toy', id: toy.id, x: e.clientX, y: e.clientY });
   };
 
@@ -660,9 +812,77 @@ export const DraggableCareTools: React.FC<DraggableCareToolsProps> = ({
     onToyHoverChange(false);
 
     if (hit) {
+      triggerSparklePop(`toy-${toy.id}`);
       onToyDrop(toy, e.clientX, e.clientY);
     } else {
       triggerWiggle(`toy-${toy.id}`);
+    }
+  };
+
+  // === PLAY MODE: CLEAN-UP THE TOYS HANDLERS (72px MAGNETIC SNAP TO TOY BOX) ===
+  const getToyBoxRect = () => {
+    const el = document.querySelector('[data-testid="cleanup-toy-box"]');
+    return el ? el.getBoundingClientRect() : null;
+  };
+
+  const handleCleanupDown = (
+    toy: CleanupToyItem,
+    e: React.PointerEvent<HTMLButtonElement>
+  ) => {
+    if (toy.cleaned) return;
+    e.preventDefault();
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+    soundFx.playSoftClick();
+    startDrag({
+      kind: 'cleanup',
+      id: toy.id,
+      x: e.clientX,
+      y: e.clientY,
+      snapped: false,
+    });
+  };
+
+  const handleCleanupMove = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (!dragging || dragging.kind !== 'cleanup') return;
+    const boxRect = getToyBoxRect();
+    const magnetic = getMagneticToyPosition(
+      { x: e.clientX, y: e.clientY },
+      boxRect,
+      CLEANUP_SNAP_RADIUS_PX
+    );
+    setToyBoxHovered(magnetic.snapped);
+    setDragging((prev) =>
+      prev
+        ? { ...prev, x: magnetic.x, y: magnetic.y, snapped: magnetic.snapped }
+        : null
+    );
+  };
+
+  const handleCleanupUp = (
+    toy: CleanupToyItem,
+    e: React.PointerEvent<HTMLButtonElement>
+  ) => {
+    if (!dragging || dragging.kind !== 'cleanup') return;
+    const boxRect = getToyBoxRect();
+    const snapped = isWithinToyBoxSnap(
+      { x: e.clientX, y: e.clientY },
+      boxRect,
+      CLEANUP_SNAP_RADIUS_PX
+    );
+    stopDrag();
+
+    if (snapped) {
+      const res = markCleanupToyCleaned(cleanupToys, toy.id);
+      setCleanupToys(res.nextToys);
+      setToyBoxLidBounceToken((t) => t + 1);
+      if (res.completed) {
+        setCleanupConfettiToken((t) => t + 1);
+      }
+      const cx = boxRect ? boxRect.left + boxRect.width / 2 : e.clientX;
+      const cy = boxRect ? boxRect.top + boxRect.height * 0.3 : e.clientY;
+      onCleanupToyDropped?.(toy.label, res.completed, res.coinReward, cx, cy);
+    } else {
+      triggerWiggle(`cleanup-${toy.id}`);
     }
   };
 
@@ -750,6 +970,159 @@ export const DraggableCareTools: React.FC<DraggableCareToolsProps> = ({
           <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-full border-[5px] border-dashed border-[#F5B83D] bg-[#FFF4C2]/45 shadow-md flex items-center justify-center">
             <span className="font-display text-xs sm:text-sm font-bold text-[#2D231E]">
               Hoop!
+            </span>
+          </div>
+        </div>
+      )}
+
+      {/* CLEAN-UP THE TOYS PLAYFIELD: SCATTERED TOYS + OPEN TOY BOX TARGET */}
+      {activeMode === 'play' && playTab === 'cleanup' && (
+        <div
+          data-testid="cleanup-playfield"
+          className="fixed inset-0 z-25 pointer-events-none"
+        >
+          {/* Scattered Toys across safe non-HUD coordinates */}
+          {cleanupToys.map((toy) => {
+            if (toy.cleaned) return null;
+            const isDragged =
+              dragging?.kind === 'cleanup' && dragging.id === toy.id;
+            return (
+              <button
+                key={toy.id}
+                type="button"
+                data-testid={`cleanup-toy-${toy.id}`}
+                aria-label={`Drag ${toy.label} into the Toy Box`}
+                onPointerDown={(e) => handleCleanupDown(toy, e)}
+                onPointerMove={handleCleanupMove}
+                onPointerUp={(e) => handleCleanupUp(toy, e)}
+                onPointerCancel={stopDrag}
+                style={{
+                  left: `${toy.xPct}%`,
+                  top: `${toy.yPct}%`,
+                  transform: `translate(-50%, -50%) rotate(${toy.rotation}deg)`,
+                }}
+                className={`pointer-events-auto touch-none select-none fixed w-20 h-20 sm:w-24 sm:h-24 rounded-3xl flex items-center justify-center bg-[#FFFDF7]/65 hover:bg-[#FFFDF7]/90 border-2 border-[#2D231E]/35 shadow-[0_6px_14px_rgba(45,35,30,0.18)] cursor-grab active:cursor-grabbing active:scale-110 transition-all duration-150 ${
+                  isDragged ? 'opacity-25 scale-90' : 'opacity-100'
+                } ${wiggleId === `cleanup-${toy.id}` ? 'animate-snap-wiggle' : ''}`}
+              >
+                <CleanupToyArtwork
+                  kind={toy.kind}
+                  className="w-16 h-16 sm:w-18 sm:h-18 drop-shadow-sm"
+                />
+              </button>
+            );
+          })}
+
+          {/* Cute Open Toy Box Target (72px magnetic snap radius) */}
+          <div
+            data-testid="cleanup-toy-box"
+            data-hovered={toyBoxHovered ? 'true' : 'false'}
+            className={`pointer-events-none fixed right-[4%] sm:right-[9%] top-[48%] -translate-y-1/2 flex flex-col items-center transition-transform duration-200 ${
+              toyBoxHovered ? 'scale-110' : 'scale-100'
+            }`}
+          >
+            {cleanupConfettiToken > 0 &&
+              cleanupToys.every((t) => t.cleaned) && (
+                <div
+                  key={`confetti-${cleanupConfettiToken}`}
+                  aria-hidden="true"
+                  data-testid="cleanup-confetti-burst"
+                  className="pointer-events-none absolute -top-10 inset-x-0 flex items-center justify-center gap-2 animate-sparkle-pop"
+                >
+                  <span className="text-xl text-[#F4715E]">★</span>
+                  <span className="text-2xl text-[#FFD44A] -mt-3">✦</span>
+                  <span className="text-xl text-[#58C472]">★</span>
+                  <span className="text-xl text-[#38B6D8]">✦</span>
+                </div>
+              )}
+            {toyBoxLidBounceToken > 0 && (
+              <span
+                key={`catch-${toyBoxLidBounceToken}`}
+                aria-hidden="true"
+                className="pointer-events-none absolute -top-5 text-lg font-black text-[#FFE066] drop-shadow-[0_1px_2px_rgba(45,35,30,0.7)] animate-sparkle-pop"
+              >
+                ✦ ★ ✦
+              </span>
+            )}
+            <svg
+              viewBox="0 0 128 112"
+              className={`w-28 h-24 sm:w-36 sm:h-32 drop-shadow-[0_8px_12px_rgba(45,35,30,0.28)] ${
+                toyBoxHovered
+                  ? 'drop-shadow-[0_0_18px_rgba(88,196,114,0.85)]'
+                  : ''
+              }`}
+              aria-hidden="true"
+            >
+              {/* Open Toy Box Lid (bounces on catch, tilts wider on magnetic snap) */}
+              <g
+                key={`lid-${toyBoxLidBounceToken}`}
+                style={{ transformOrigin: '20px 38px' }}
+                className={
+                  toyBoxLidBounceToken > 0 ? 'animate-toy-lid-bounce' : ''
+                }
+              >
+                <g transform={toyBoxHovered ? 'rotate(-16 20 38)' : 'rotate(-6 20 38)'}>
+                  <rect
+                    x="14"
+                    y="16"
+                    width="100"
+                    height="18"
+                    rx="7"
+                    fill="#F4715E"
+                    stroke="#2D231E"
+                    strokeWidth="3.5"
+                  />
+                  <path
+                    d="M24 23 H104"
+                    stroke="#FFAE9E"
+                    strokeWidth="3"
+                    strokeLinecap="round"
+                  />
+                </g>
+              </g>
+              {/* Dark interior rim */}
+              <rect
+                x="18"
+                y="34"
+                width="92"
+                height="14"
+                rx="4"
+                fill="#5A3924"
+                stroke="#2D231E"
+                strokeWidth="3"
+              />
+              {/* Main wooden chest body */}
+              <rect
+                x="14"
+                y="42"
+                width="100"
+                height="60"
+                rx="14"
+                fill="#F5B83D"
+                stroke="#2D231E"
+                strokeWidth="3.8"
+              />
+              {/* Decorative front panel & star badge */}
+              <rect
+                x="24"
+                y="52"
+                width="80"
+                height="40"
+                rx="9"
+                fill="#FFF4CC"
+                stroke="#C9831B"
+                strokeWidth="2.4"
+              />
+              <path
+                d="M64 58 L68 67 L78 68 L70.5 74.5 L72.5 84 L64 79 L55.5 84 L57.5 74.5 L50 68 L60 67 Z"
+                fill="#58C472"
+                stroke="#2D231E"
+                strokeWidth="2.4"
+                strokeLinejoin="round"
+              />
+            </svg>
+            <span className="mt-0.5 px-3 py-0.5 rounded-full bg-[#FFFDF7]/95 border-2 border-[#2D231E] font-display text-xs sm:text-sm font-extrabold text-[#2D231E] shadow-sm">
+              Toy Box
             </span>
           </div>
         </div>
@@ -1007,6 +1380,23 @@ export const DraggableCareTools: React.FC<DraggableCareToolsProps> = ({
                 </svg>
                 <span>Dance</span>
               </button>
+              <button
+                type="button"
+                data-testid="play-tab-cleanup"
+                onClick={() => selectPlayTab('cleanup')}
+                aria-label="Clean Up the Toys game"
+                className={`flex items-center gap-1 px-2.5 sm:px-3 py-1 rounded-xl font-display text-xs sm:text-sm font-bold border-2 cursor-pointer transition-colors ${
+                  playTab === 'cleanup'
+                    ? 'bg-[#58C472] text-[#FFFDF7] border-[#2D231E]'
+                    : 'bg-[#FAF2E3] text-[#5C493E] border-transparent hover:border-[#D8CBB8]'
+                }`}
+              >
+                <svg viewBox="0 0 24 24" className="w-4 h-4" aria-hidden="true">
+                  <rect x="3" y="9" width="18" height="11" rx="2.5" fill="#F5B83D" stroke="#2D231E" strokeWidth="1.8" />
+                  <path d="M2 9 L6 5 H18 L22 9 Z" fill="#F4715E" stroke="#2D231E" strokeWidth="1.8" strokeLinejoin="round" />
+                </svg>
+                <span>Clean Up</span>
+              </button>
             </div>
 
             {/* Active Play Sub-Game Tray */}
@@ -1047,6 +1437,7 @@ export const DraggableCareTools: React.FC<DraggableCareToolsProps> = ({
                 SILLY_TOYS.map((toy) => {
                   const isDragged =
                     dragging?.kind === 'toy' && dragging.id === toy.id;
+                  const showSparkle = sparklePopId === `toy-${toy.id}`;
                   return (
                     <button
                       key={toy.id}
@@ -1060,10 +1451,18 @@ export const DraggableCareTools: React.FC<DraggableCareToolsProps> = ({
                         stopDrag();
                         onToyHoverChange(false);
                       }}
-                      className={`touch-none select-none flex flex-col items-center justify-center px-3 sm:px-4 py-1.5 rounded-2xl bg-[#FAF2E3] border-2 border-[#2D231E] shadow-[0_3px_0_#2D231E] hover:bg-[#F5E4C8] cursor-grab active:cursor-grabbing transition-opacity ${
-                        isDragged ? 'opacity-30' : 'opacity-100'
+                      className={`relative touch-none select-none flex flex-col items-center justify-center px-3 sm:px-4 py-1.5 rounded-2xl bg-[#FAF2E3] border-2 border-[#2D231E] shadow-[0_3px_0_#2D231E] hover:bg-[#F5E4C8] hover:-translate-y-0.5 active:scale-95 cursor-grab active:cursor-grabbing transition-all ${
+                        isDragged ? 'opacity-30 scale-95' : 'opacity-100'
                       } ${wiggleId === `toy-${toy.id}` ? 'animate-snap-wiggle' : ''}`}
                     >
+                      {showSparkle && (
+                        <span
+                          aria-hidden="true"
+                          className="pointer-events-none absolute -top-2.5 right-1 text-sm font-black text-[#FFD44A] drop-shadow-[0_1px_1px_rgba(45,35,30,0.6)] animate-sparkle-pop"
+                        >
+                          ✦
+                        </span>
+                      )}
                       <ToySvg id={toy.id} />
                       <span className="font-display text-xs sm:text-sm font-bold text-[#2D231E] whitespace-nowrap">
                         {toy.name}
@@ -1071,6 +1470,56 @@ export const DraggableCareTools: React.FC<DraggableCareToolsProps> = ({
                     </button>
                   );
                 })}
+
+              {playTab === 'cleanup' && (() => {
+                const cleanedCount = cleanupToys.filter((t) => t.cleaned).length;
+                const allCleaned = cleanedCount >= cleanupToys.length;
+                if (allCleaned) {
+                  return (
+                    <div
+                      data-testid="cleanup-complete-banner"
+                      className="flex items-center gap-3 px-2 py-0.5 animate-pop-in"
+                    >
+                      <span className="font-display text-sm sm:text-base font-extrabold text-[#1F7A72]">
+                        All tidy! +15 Coins!
+                      </span>
+                      <button
+                        type="button"
+                        data-testid="cleanup-play-again"
+                        onClick={handleResetCleanup}
+                        className="min-h-[42px] px-4 py-1.5 rounded-2xl bg-[#58C472] hover:bg-[#49B563] text-[#FFFDF7] border-2 border-[#2D231E] shadow-[0_3px_0_#2D231E] active:translate-y-[2px] font-display text-sm font-extrabold cursor-pointer transition-colors"
+                      >
+                        Play Again!
+                      </button>
+                    </div>
+                  );
+                }
+                return (
+                  <div
+                    data-testid="cleanup-progress-bar"
+                    className="flex items-center gap-2.5 px-2 py-1"
+                  >
+                    <span className="font-display text-xs sm:text-sm font-extrabold text-[#2D231E]">
+                      Put toys in the Toy Box!
+                    </span>
+                    <div className="flex items-center gap-1">
+                      {cleanupToys.map((t) => (
+                        <span
+                          key={t.id}
+                          className={`w-4 h-4 rounded-full border-2 border-[#2D231E] transition-transform duration-200 ${
+                            t.cleaned
+                              ? 'bg-[#58C472] scale-110'
+                              : 'bg-[#EDE4D3] scale-95'
+                          }`}
+                        />
+                      ))}
+                    </div>
+                    <span className="font-display text-xs sm:text-sm font-extrabold text-[#5C493E] tabular-nums">
+                      {cleanedCount}/{cleanupToys.length}
+                    </span>
+                  </div>
+                );
+              })()}
 
               {playTab === 'dressup' &&
                 DRESSUP_ITEMS.map((item) => {
@@ -1251,8 +1700,23 @@ export const DraggableCareTools: React.FC<DraggableCareToolsProps> = ({
             />
           )}
           {dragging.kind === 'toy' && (
-            <ToySvg id={dragging.id as SillyToyItem['id']} />
+            <div className="animate-toy-grab-spring drop-shadow-md">
+              <ToySvg id={dragging.id as SillyToyItem['id']} />
+            </div>
           )}
+          {dragging.kind === 'cleanup' && (() => {
+            const toy = cleanupToys.find((t) => t.id === dragging.id);
+            if (!toy) return null;
+            return (
+              <div
+                className={`animate-toy-grab-spring drop-shadow-md transition-transform ${
+                  dragging.snapped ? 'scale-95' : 'scale-105'
+                }`}
+              >
+                <CleanupToyArtwork kind={toy.kind} />
+              </div>
+            );
+          })()}
           {dragging.kind === 'dressup' && (
             <DressUpSvg id={dragging.id as DressUpDragItem['id']} />
           )}

@@ -193,6 +193,12 @@ class SoundEngine {
     });
   }
 
+  /** Playful wooden Toy Box lid pop + sparkly chime when a toy snaps in. */
+  public playToyBoxPop(): void {
+    this.playTone(320, 0.09, 'triangle', 0.12, 0, 580);
+    this.playTone(784, 0.14, 'sine', 0.1, 0.06, 1046);
+  }
+
   public playRhythmNote(lane: number): void {
     const scale = [523.25, 587.33, 659.25, 783.99];
     const freq = scale[lane % scale.length];
