@@ -3,6 +3,7 @@ import type {
   AccessorySlot,
   PetEmotion,
   RoomScene,
+  SnackItem,
 } from '../game/petEngine';
 import type {
   ActiveMode,
@@ -10,6 +11,15 @@ import type {
   GentleNudgeKind,
   TickleSpotId,
 } from '../game/localCompanion';
+import { FoodArtwork } from './DraggableCareTools';
+
+export type EatingBiteStage = 0 | 1 | 2 | 3;
+
+export interface ActiveEatingFood {
+  id: number;
+  snack: SnackItem;
+  biteStage: EatingBiteStage;
+}
 
 export interface BathSmudge {
   id: string;
@@ -41,6 +51,7 @@ interface PipCharacterRigProps {
   isFoodHovering?: boolean;
   isAccessoryHovering?: boolean;
   isToyHovering?: boolean;
+  activeEatingFood?: ActiveEatingFood | null;
   bathSmudges?: BathSmudge[];
   bathFoamSpots?: BathFoamSpot[];
   waterOn?: boolean;
@@ -91,6 +102,7 @@ export const PipCharacterRig: React.FC<PipCharacterRigProps> = ({
   isFoodHovering = false,
   isAccessoryHovering = false,
   isToyHovering = false,
+  activeEatingFood = null,
   bathSmudges = [],
   bathFoamSpots = [],
   waterOn = false,
@@ -126,6 +138,7 @@ export const PipCharacterRig: React.FC<PipCharacterRigProps> = ({
     isNapping,
     room,
     isFoodHovering,
+    activeEatingFood,
     waterOn,
   });
   propsRef.current = {
@@ -135,6 +148,7 @@ export const PipCharacterRig: React.FC<PipCharacterRigProps> = ({
     isNapping,
     room,
     isFoodHovering,
+    activeEatingFood,
     waterOn,
   };
 
@@ -313,6 +327,34 @@ export const PipCharacterRig: React.FC<PipCharacterRigProps> = ({
       spawnBurst('crumb', 10, 0.5, 0.68);
     }
   }, [animationCue, cueToken]);
+
+  // Trigger bite-synced crumbs / cozy milk sparkles / final swallow hearts & sparkles
+  useEffect(() => {
+    if (!activeEatingFood) return;
+    const isWarmMilk = activeEatingFood.snack.id === 'warm_milk';
+    const isIceCream = activeEatingFood.snack.id === 'rainbow_ice_cream';
+    if (activeEatingFood.biteStage === 1) {
+      if (isWarmMilk) {
+        spawnBurst('sparkle', 5, 0.5, 0.48);
+      } else {
+        spawnBurst('crumb', 9, 0.5, 0.5);
+      }
+    } else if (activeEatingFood.biteStage === 2) {
+      if (isWarmMilk) {
+        spawnBurst('heart', 4, 0.5, 0.44);
+      } else {
+        spawnBurst('crumb', 10, 0.5, 0.5);
+      }
+    } else if (activeEatingFood.biteStage === 3) {
+      if (isIceCream) {
+        spawnBurst('sparkle', 12, 0.5, 0.42);
+        spawnBurst('confetti', 8, 0.5, 0.38);
+      } else {
+        spawnBurst('heart', 7, 0.5, 0.4);
+        spawnBurst('sparkle', 9, 0.5, 0.44);
+      }
+    }
+  }, [activeEatingFood?.id, activeEatingFood?.biteStage]);
 
   // Global pointer tracking so Pip's eyes gently follow Evie's mouse/touch
   useEffect(() => {
@@ -493,6 +535,7 @@ export const PipCharacterRig: React.FC<PipCharacterRigProps> = ({
         isNapping: napping,
         room: currentRoom,
         isFoodHovering: foodHover,
+        activeEatingFood: eatingFood,
         waterOn: showering,
       } = propsRef.current;
 
@@ -559,6 +602,37 @@ export const PipCharacterRig: React.FC<PipCharacterRigProps> = ({
         rightEarRot -= 10;
         leftArmRot += 18;
         rightArmRot -= 18;
+      }
+
+      // Visible 3-bite eating / cozy warm milk sipping rig accents
+      if (eatingFood) {
+        const isWarmMilk = eatingFood.snack.id === 'warm_milk';
+        if (eatingFood.biteStage === 0) {
+          mouthRy = Math.max(mouthRy, isWarmMilk ? 6.5 : 12.2);
+          bodyY -= 3.5;
+          leftArmRot -= 26;
+          rightArmRot += 26;
+        } else if (eatingFood.biteStage === 1) {
+          const chomp = Math.abs(Math.sin(t * 18));
+          mouthRy = Math.max(
+            mouthRy,
+            isWarmMilk ? 5.2 + Math.sin(t * 10) * 1.3 : 3.5 + chomp * 7.5
+          );
+          headRot += isWarmMilk ? -4 : Math.sin(t * 16) * 4.5;
+          leftArmRot -= 28;
+          rightArmRot += 28;
+        } else if (eatingFood.biteStage === 2) {
+          const chew = Math.sin(t * 22);
+          headRot += isWarmMilk ? -6 : chew * 7.5;
+          scaleX = 1 + Math.abs(chew) * (isWarmMilk ? 0.025 : 0.055);
+          scaleY = 1 - Math.abs(chew) * (isWarmMilk ? 0.02 : 0.045);
+          mouthRy = Math.max(
+            mouthRy,
+            isWarmMilk ? 4.8 + Math.sin(t * 10) * 1.1 : 2.5 + Math.abs(chew) * 5.8
+          );
+          leftArmRot -= 24;
+          rightArmRot += 24;
+        }
       }
 
       // Emotion posture accents
@@ -974,6 +1048,66 @@ export const PipCharacterRig: React.FC<PipCharacterRigProps> = ({
             className="pointer-events-none absolute top-[22%] left-[16%] w-[68%] h-[62%] rounded-full border-4 border-dashed border-[#2BA89E] bg-[#A7ECE6]/25 animate-pulse z-20"
           />
         )}
+
+        {/* Active 3-Bite Digital Snack / Warm Milk Sip Anchored Near Pip's Mouth */}
+        {activeEatingFood && (() => {
+          const isWarmMilk = activeEatingFood.snack.id === 'warm_milk';
+          const stage = activeEatingFood.biteStage;
+          let transform = 'translate(-50%, -50%) scale(1.06) rotate(-4deg)';
+          let opacity = 1;
+          let clipPath: string | undefined;
+
+          if (isWarmMilk) {
+            if (stage === 0) {
+              transform = 'translate(-22%, -42%) rotate(-14deg) scale(1.02)';
+            } else if (stage === 1) {
+              transform = 'translate(-32%, -52%) rotate(-38deg) scale(0.96)';
+            } else if (stage === 2) {
+              transform = 'translate(-36%, -56%) rotate(-52deg) scale(0.88)';
+              opacity = 0.94;
+            } else {
+              transform = 'translate(-24%, -40%) rotate(-12deg) scale(0.45)';
+              opacity = 0;
+            }
+          } else {
+            if (stage === 0) {
+              transform = 'translate(-50%, -46%) scale(1.08) rotate(-4deg)';
+            } else if (stage === 1) {
+              transform = 'translate(-50%, -50%) scale(0.72) rotate(-14deg)';
+              clipPath =
+                'polygon(0% 0%, 60% 0%, 54% 18%, 68% 30%, 58% 44%, 100% 42%, 100% 100%, 0% 100%)';
+            } else if (stage === 2) {
+              transform = 'translate(-50%, -54%) scale(0.42) rotate(12deg)';
+              clipPath =
+                'polygon(0% 34%, 36% 28%, 48% 44%, 64% 38%, 100% 50%, 100% 100%, 0% 100%)';
+              opacity = 0.95;
+            } else {
+              transform = 'translate(-50%, -62%) scale(0.12) rotate(18deg)';
+              opacity = 0;
+            }
+          }
+
+          return (
+            <div
+              key={activeEatingFood.id}
+              data-testid="active-eating-food"
+              data-snack-id={activeEatingFood.snack.id}
+              data-bite-stage={stage}
+              aria-hidden="true"
+              className="pointer-events-none absolute top-[53%] left-[50%] z-25 transition-all duration-300 ease-out drop-shadow-[0_6px_10px_rgba(45,35,30,0.28)]"
+              style={{
+                transform,
+                opacity,
+                clipPath,
+              }}
+            >
+              <FoodArtwork
+                id={activeEatingFood.snack.id}
+                className="w-16 h-16 sm:w-20 sm:h-20"
+              />
+            </div>
+          );
+        })()}
 
         <svg
           viewBox="0 0 400 410"

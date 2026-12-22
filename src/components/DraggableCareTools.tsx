@@ -113,10 +113,16 @@ function isPointInsideRect(
 }
 
 // === BESPOKE ILLUSTRATED TOOL SVGs ===
-function FoodArtwork({ id }: { id: string }) {
+export function FoodArtwork({
+  id,
+  className = 'w-12 h-12 sm:w-14 sm:h-14',
+}: {
+  id: string;
+  className?: string;
+}) {
   if (id === 'berry_cupcake') {
     return (
-      <svg viewBox="0 0 64 64" className="w-12 h-12 sm:w-14 sm:h-14" aria-hidden="true">
+      <svg viewBox="0 0 64 64" className={className} aria-hidden="true">
         <path d="M16 34 L21 54 H43 L48 34 Z" fill="#F2C27B" stroke="#2D231E" strokeWidth="3.2" strokeLinejoin="round" />
         <path d="M14 34 C14 21, 24 14, 32 14 C40 14, 50 21, 50 34 Z" fill="#FF8DA1" stroke="#2D231E" strokeWidth="3.2" />
         <circle cx="32" cy="12" r="5.5" fill="#E94E58" stroke="#2D231E" strokeWidth="2.8" />
@@ -128,7 +134,7 @@ function FoodArtwork({ id }: { id: string }) {
   }
   if (id === 'honey_waffle') {
     return (
-      <svg viewBox="0 0 64 64" className="w-12 h-12 sm:w-14 sm:h-14" aria-hidden="true">
+      <svg viewBox="0 0 64 64" className={className} aria-hidden="true">
         <circle cx="32" cy="34" r="21" fill="#F4B94B" stroke="#2D231E" strokeWidth="3.2" />
         <path d="M22 18 V50 M32 14 V54 M42 18 V50 M15 26 H49 M13 34 H51 M15 42 H49" stroke="#C97B23" strokeWidth="2.8" strokeLinecap="round" />
         <rect x="25" y="27" width="14" height="12" rx="3" fill="#FFF5C4" stroke="#2D231E" strokeWidth="2.4" />
@@ -137,7 +143,7 @@ function FoodArtwork({ id }: { id: string }) {
   }
   if (id === 'rainbow_apple') {
     return (
-      <svg viewBox="0 0 64 64" className="w-12 h-12 sm:w-14 sm:h-14" aria-hidden="true">
+      <svg viewBox="0 0 64 64" className={className} aria-hidden="true">
         <path d="M32 18 C22 14, 12 22, 14 36 C16 49, 25 54, 32 51 C39 54, 48 49, 50 36 C52 22, 42 14, 32 18 Z" fill="#E9574F" stroke="#2D231E" strokeWidth="3.2" />
         <path d="M32 18 C32 11, 35 8, 39 8" stroke="#5A3928" strokeWidth="3.5" strokeLinecap="round" fill="none" />
         <path d="M34 15 C41 8, 49 11, 46 18 C42 20, 36 18, 34 15 Z" fill="#58C472" stroke="#2D231E" strokeWidth="2.4" />
@@ -147,7 +153,7 @@ function FoodArtwork({ id }: { id: string }) {
   }
   if (id === 'rainbow_ice_cream') {
     return (
-      <svg viewBox="0 0 64 64" className="w-12 h-12 sm:w-14 sm:h-14" aria-hidden="true">
+      <svg viewBox="0 0 64 64" className={className} aria-hidden="true">
         <path d="M21 32 L32 57 L43 32 Z" fill="#F2BE73" stroke="#2D231E" strokeWidth="3.2" strokeLinejoin="round" />
         <path d="M25 38 L37 44 M27 45 L35 49" stroke="#C98A3A" strokeWidth="2.2" strokeLinecap="round" />
         <circle cx="32" cy="27" r="13" fill="#7CE4F5" stroke="#2D231E" strokeWidth="3" />
@@ -161,7 +167,7 @@ function FoodArtwork({ id }: { id: string }) {
     );
   }
   return (
-    <svg viewBox="0 0 64 64" className="w-12 h-12 sm:w-14 sm:h-14" aria-hidden="true">
+    <svg viewBox="0 0 64 64" className={className} aria-hidden="true">
       <rect x="19" y="18" width="26" height="36" rx="6" fill="#FFFDF7" stroke="#2D231E" strokeWidth="3.2" />
       <rect x="22" y="27" width="20" height="24" rx="3" fill="#DFF2FC" />
       <path d="M17 18 H47" stroke="#5B9BD5" strokeWidth="5" strokeLinecap="round" />

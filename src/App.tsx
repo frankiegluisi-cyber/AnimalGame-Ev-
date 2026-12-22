@@ -37,6 +37,7 @@ import { pcmStreamPlayer } from './game/pcmStreamPlayer';
 import { soundFx } from './game/soundFx';
 import {
   PipCharacterRig,
+  type ActiveEatingFood,
   type BathFoamSpot,
   type BathSmudge,
 } from './components/PipCharacterRig';
@@ -256,6 +257,8 @@ export default function App() {
   const [isFoodHovering, setIsFoodHovering] = useState(false);
   const [isToyHovering, setIsToyHovering] = useState(false);
   const [isAccessoryHovering, setIsAccessoryHovering] = useState(false);
+  const [activeEatingFood, setActiveEatingFood] =
+    useState<ActiveEatingFood | null>(null);
 
   // Bath Mode State (Smudges + Foam + Water Toggle + Poppable Wand Bubbles)
   const [bathSmudges, setBathSmudges] = useState<BathSmudge[]>(() =>
@@ -298,6 +301,7 @@ export default function App() {
   const isPipSpeakingRef = useRef(false);
   const voiceUnavailableRef = useRef(!getSpeechRecognitionCtor());
   const pendingTranscriptRef = useRef('');
+  const pendingInterimRef = useRef('');
   const silenceTimerRef = useRef<number | null>(null);
   const speechStartDelayRef = useRef<number | null>(null);
   const speechWatchdogRef = useRef<number | null>(null);
@@ -310,6 +314,8 @@ export default function App() {
   const serverTtsAbortRef = useRef<AbortController | null>(null);
 
   const coinIdRef = useRef(1);
+  const eatingFoodIdRef = useRef(1);
+  const eatingTimersRef = useRef<number[]>([]);
   const foamIdRef = useRef(1);
   const wandBubbleIdRef = useRef(1);
   const lastWandSfxAtRef = useRef(0);
@@ -511,6 +517,7 @@ export default function App() {
       resumeListenTimerRef.current = null;
     }
     pendingTranscriptRef.current = '';
+    pendingInterimRef.current = '';
 
     const activeRec = recognitionRef.current;
     if (activeRec) {
@@ -830,29 +837,47 @@ export default function App() {
         if (isPipSpeakingRef.current) return;
 
         // Loop from event.resultIndex so stale finalized phrases are never re-read
-        let combined = '';
+        let finalChunk = '';
+        let interimChunk = '';
         for (let i = event.resultIndex; i < event.results.length; i += 1) {
           const res = event.results[i];
-          if (res && res[0] && res[0].transcript) {
-            combined += `${res[0].transcript} `;
+          const transcript = res?.[0]?.transcript?.trim();
+          if (!transcript) continue;
+          if (res.isFinal) {
+            finalChunk = finalChunk ? `${finalChunk} ${transcript}` : transcript;
+          } else {
+            interimChunk = interimChunk ? `${interimChunk} ${transcript}` : transcript;
           }
         }
-        const trimmed = combined.trim();
-        if (!trimmed) return;
+        if (!finalChunk && !interimChunk) return;
 
         // Reset capped retry counter on any valid speech result
         transientSpeechRetriesRef.current = 0;
         lastSpeechErrorRef.current = null;
         speechPausedForRetriesRef.current = false;
 
-        pendingTranscriptRef.current = trimmed;
+        // Append consecutive finalized segments with a single space during the 950ms debounce
+        if (finalChunk) {
+          pendingTranscriptRef.current = pendingTranscriptRef.current
+            ? `${pendingTranscriptRef.current} ${finalChunk}`
+            : finalChunk;
+        }
+        pendingInterimRef.current = interimChunk;
+
         if (silenceTimerRef.current !== null) {
           window.clearTimeout(silenceTimerRef.current);
         }
         silenceTimerRef.current = window.setTimeout(() => {
           silenceTimerRef.current = null;
-          const settled = pendingTranscriptRef.current;
+          const settled = [
+            pendingTranscriptRef.current,
+            pendingInterimRef.current,
+          ]
+            .filter(Boolean)
+            .join(' ')
+            .trim();
           pendingTranscriptRef.current = '';
+          pendingInterimRef.current = '';
           if (settled) {
             handleSettledUserSpeech(settled);
           }
@@ -970,15 +995,24 @@ export default function App() {
     pauseListeningImmediately,
   ]);
 
+  const clearEatingSequence = useCallback(() => {
+    for (const timerId of eatingTimersRef.current) {
+      window.clearTimeout(timerId);
+    }
+    eatingTimersRef.current = [];
+    setActiveEatingFood(null);
+  }, []);
+
   // Clean up on unmount
   useEffect(() => {
     return () => {
       if (guideTriggerTimerRef.current !== null) {
         window.clearTimeout(guideTriggerTimerRef.current);
       }
+      clearEatingSequence();
       stopAllVoiceAndAudio();
     };
-  }, [stopAllVoiceAndAudio]);
+  }, [clearEatingSequence, stopAllVoiceAndAudio]);
 
   // === STEP 3: RANDOMIZED GENTLE ENGAGEMENT NUDGES (HUNGRY / BATH WHEN IDLE) ===
   useEffect(() => {
@@ -1130,6 +1164,7 @@ export default function App() {
       setIsFoodHovering(false);
       setIsToyHovering(false);
       setIsAccessoryHovering(false);
+      clearEatingSequence();
 
       // Clear active gentle nudge immediately once toddler starts that activity
       if (mode === 'feed' && activeNudgeRef.current === 'hungry') {
@@ -1176,7 +1211,13 @@ export default function App() {
         }
       }
     },
-    [triggerCue, dismissGuide, showGuideOnce, scheduleResumeListening]
+    [
+      triggerCue,
+      dismissGuide,
+      showGuideOnce,
+      scheduleResumeListening,
+      clearEatingSequence,
+    ]
   );
 
   const handlePlayTabChange = useCallback(
@@ -1194,24 +1235,27 @@ export default function App() {
     [dismissGuide, showGuideOnce, triggerCue]
   );
 
-  // === STEP 3: FEED MODE (DRAG-AND-DROP + RAINBOW ICE CREAM SHIVER) ===
+  // === STEP 3: FEED MODE (DRAG-AND-DROP + VISIBLE 3-BITE EATING + RAINBOW ICE CREAM SHIVER) ===
   const handleFeedDrop = useCallback(
     (snack: SnackItem, x: number, y: number) => {
       dismissGuide();
       setIsFoodHovering(false);
-      lastFedAtRef.current = Date.now();
+      // Clear any previous in-flight bite timers immediately so rapid drops never leave ghost food
+      clearEatingSequence();
+
+      const now = Date.now();
+      lastFedAtRef.current = now;
       if (activeNudgeRef.current === 'hungry') {
         setActiveNudge(null);
       }
 
       const isIceCream = snack.id === 'rainbow_ice_cream';
-      if (isIceCream) {
-        soundFx.playChillyShiver();
-        celebrationUntilRef.current = Date.now() + 2100;
-      } else {
-        soundFx.playCrunch();
-      }
+      const isWarmMilk = snack.id === 'warm_milk';
+      const eatId = eatingFoodIdRef.current++;
 
+      celebrationUntilRef.current = now + (isIceCream ? 2200 : 1900);
+
+      // Award hunger, happiness, coins, and spoken reaction exactly once per drop
       setSaveState((prev) => ({
         ...prev,
         meters: {
@@ -1220,15 +1264,75 @@ export default function App() {
           happiness: Math.min(100, prev.meters.happiness + snack.happinessBoost),
         },
       }));
-
-      triggerCue(isIceCream ? 'chilly_shiver' : 'eat', isIceCream ? 'excited' : 'happy');
       awardCoins(10, x, y);
       speakPipLine(
         getFeedReaction(snack.name),
-        isIceCream ? 'silly' : snack.id === 'warm_milk' ? 'cozy' : 'yummy'
+        isIceCream ? 'silly' : isWarmMilk ? 'cozy' : 'yummy'
       );
+
+      // Bite 1 (0 ms): Full snack near Pip's mouth, wide mouth, crunch/sip SFX, shrink to ~72%
+      setActiveEatingFood({ id: eatId, snack, biteStage: 0 });
+      if (isWarmMilk) {
+        soundFx.playPop(0.92);
+      } else {
+        soundFx.playCrunch();
+      }
+      triggerCue('eat', 'happy');
+
+      const scheduleEatingStep = (delayMs: number, fn: () => void) => {
+        const timerId = window.setTimeout(() => {
+          eatingTimersRef.current = eatingTimersRef.current.filter(
+            (id) => id !== timerId
+          );
+          fn();
+        }, delayMs);
+        eatingTimersRef.current.push(timerId);
+      };
+
+      scheduleEatingStep(130, () => {
+        setActiveEatingFood((prev) =>
+          prev && prev.id === eatId ? { ...prev, biteStage: 1 } : prev
+        );
+      });
+
+      // Bite 2 (~600 ms): Chew wiggle, crumbs/hearts, shrink to ~42% (or deeper milk sip)
+      scheduleEatingStep(600, () => {
+        if (isWarmMilk) {
+          soundFx.playPop(1.06);
+        } else {
+          soundFx.playCrunch();
+        }
+        setActiveEatingFood((prev) =>
+          prev && prev.id === eatId ? { ...prev, biteStage: 2 } : prev
+        );
+      });
+
+      // Bite 3 (~1200 ms): Final gulp/swallow bounce + hearts/sparkles (or chilly shiver for Ice Cream)
+      scheduleEatingStep(1200, () => {
+        setActiveEatingFood((prev) =>
+          prev && prev.id === eatId ? { ...prev, biteStage: 3 } : prev
+        );
+        if (isIceCream) {
+          soundFx.playChillyShiver();
+          triggerCue('chilly_shiver', 'excited');
+        } else {
+          soundFx.playSparkleChime();
+          triggerCue('jump_happy', 'happy');
+        }
+      });
+
+      // Clear (~1800 ms)
+      scheduleEatingStep(1800, () => {
+        setActiveEatingFood((prev) => (prev && prev.id === eatId ? null : prev));
+      });
     },
-    [dismissGuide, triggerCue, awardCoins, speakPipLine]
+    [
+      dismissGuide,
+      clearEatingSequence,
+      triggerCue,
+      awardCoins,
+      speakPipLine,
+    ]
   );
 
   // === STEP 4: BATH MODE (SPONGE SCRUB + WATER ON/OFF + BUBBLE WAND + DUCK) ===
@@ -1604,6 +1708,7 @@ export default function App() {
   // === PARENT EXIT / RESET ===
   const handleParentExitHold = () => {
     stopAllVoiceAndAudio();
+    clearEatingSequence();
     setWaterOn(false);
     setWandBubbles([]);
     soundFx.playSoftClick();
@@ -1615,6 +1720,7 @@ export default function App() {
 
   const handleResetGame = () => {
     stopAllVoiceAndAudio();
+    clearEatingSequence();
     setWaterOn(false);
     setWandBubbles([]);
     const fresh = createInitialSaveState();
@@ -1697,6 +1803,7 @@ export default function App() {
           isFoodHovering={isFoodHovering}
           isAccessoryHovering={isAccessoryHovering}
           isToyHovering={isToyHovering}
+          activeEatingFood={activeEatingFood}
           bathSmudges={activeMode === 'bath' ? bathSmudges : []}
           bathFoamSpots={activeMode === 'bath' ? bathFoamSpots : []}
           waterOn={activeMode === 'bath' && waterOn}

@@ -44,6 +44,21 @@ const EMOTION_SPEECH_STYLES: Record<PetEmotion, string> = {
   hungry: 'Cute, eager, playful little cartoon pet hoping for a yummy snack',
 };
 
+const SPEECH_MOOD_TO_EMOTION: Record<string, PetEmotion> = {
+  happy: 'happy',
+  playful: 'happy',
+  curious: 'happy',
+  excited: 'excited',
+  celebrate: 'excited',
+  giggle: 'silly',
+  silly: 'silly',
+  yummy: 'hungry',
+  hungry: 'hungry',
+  gentle: 'sleepy',
+  cozy: 'sleepy',
+  sleepy: 'sleepy',
+};
+
 interface ChatRequestBody {
   petName?: string;
   message?: string;
@@ -352,16 +367,18 @@ async function startServer() {
     }
 
     const text = String(req.body?.text ?? '').trim().slice(0, 240);
-    const rawEmotion = String(req.body?.emotion ?? 'happy') as PetEmotion;
+    const rawMood = String(req.body?.emotion ?? 'happy').toLowerCase().trim();
+    const normalizedEmotion: PetEmotion =
+      SPEECH_MOOD_TO_EMOTION[rawMood] ?? 'happy';
     const style =
-      EMOTION_SPEECH_STYLES[rawEmotion] ?? EMOTION_SPEECH_STYLES.happy;
+      EMOTION_SPEECH_STYLES[normalizedEmotion] ?? EMOTION_SPEECH_STYLES.happy;
 
     if (!text) {
       res.status(400).json({ error: 'Missing text for speech.' });
       return;
     }
 
-    const cacheKey = `${rawEmotion}::${text}`;
+    const cacheKey = `${normalizedEmotion}::${text}`;
     const cached = unaryWavCache.get(cacheKey);
     if (cached) {
       res.json(cached);
