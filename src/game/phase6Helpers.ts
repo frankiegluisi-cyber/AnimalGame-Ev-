@@ -259,3 +259,105 @@ export function getToyTapBackReaction(
     speechCaption: 'Boing-boing! Super bouncy tap!',
   };
 }
+
+// === 6. STAGE 1: NIGHTTIME DISTINCT ACTIVITIES & DYNAMIC STAGE CLEARANCE ===
+export type BedtimeActivityId = 'cozy_lullaby' | 'star_glow' | 'bedtime_story';
+
+export interface BedtimeActivityDef {
+  id: BedtimeActivityId;
+  label: string;
+  cue: CompanionCue;
+  emotion: PetEmotion;
+  sfx: 'lullaby' | 'sparkle' | 'purr';
+  speechCaption: string;
+  spokenLine: string;
+  mood: 'cozy' | 'gentle';
+}
+
+export const BEDTIME_ACTIVITIES: readonly BedtimeActivityDef[] = [
+  {
+    id: 'cozy_lullaby',
+    label: 'Lullaby',
+    cue: 'yawn',
+    emotion: 'sleepy',
+    sfx: 'lullaby',
+    speechCaption: 'Hush-a-bye... soft starry lullaby time!',
+    spokenLine: 'Hush-a-bye, sweet sleepy stars!',
+    mood: 'cozy',
+  },
+  {
+    id: 'star_glow',
+    label: 'Star Glow',
+    cue: 'rainbow_celebrate',
+    emotion: 'happy',
+    sfx: 'sparkle',
+    speechCaption: 'Twinkle, twinkle! Golden firefly stars!',
+    spokenLine: 'Oooh, sparkly golden night stars!',
+    mood: 'gentle',
+  },
+  {
+    id: 'bedtime_story',
+    label: 'Story',
+    cue: 'purr',
+    emotion: 'sleepy',
+    sfx: 'purr',
+    speechCaption: 'Once upon a cozy moonbeam...',
+    spokenLine: 'Once upon a cozy moonbeam, a sleepy little bunny yawned goodnight.',
+    mood: 'cozy',
+  },
+];
+
+export function getBedtimeActivityReaction(
+  id: BedtimeActivityId
+): BedtimeActivityDef {
+  return (
+    BEDTIME_ACTIVITIES.find((item) => item.id === id) ?? BEDTIME_ACTIVITIES[0]
+  );
+}
+
+export function getTimeOfDayActivities(bedtimeMode: boolean): {
+  phase: 'day' | 'night';
+  daytimeModes: readonly ActiveMode[];
+  bedtimeActivities: readonly BedtimeActivityDef[];
+} {
+  if (bedtimeMode) {
+    return {
+      phase: 'night',
+      daytimeModes: [],
+      bedtimeActivities: BEDTIME_ACTIVITIES,
+    };
+  }
+  return {
+    phase: 'day',
+    daytimeModes: ['feed', 'bath', 'tickle', 'play'],
+    bedtimeActivities: [],
+  };
+}
+
+export function getPetStageClearance(
+  gameState: 'title' | 'playing' | 'paused',
+  activeMode: ActiveMode,
+  bedtimeMode: boolean
+): { hasTray: boolean; stageClassName: string } {
+  if (gameState === 'title') {
+    return {
+      hasTray: false,
+      stageClassName: 'md:translate-x-[18%] translate-y-[14%]',
+    };
+  }
+
+  const hasTray = bedtimeMode || activeMode !== 'tickle';
+  if (hasTray) {
+    return {
+      hasTray: true,
+      stageClassName:
+        'translate-x-0 -translate-y-[11%] sm:-translate-y-[8%] scale-[0.92] sm:scale-[0.96]',
+    };
+  }
+
+  return {
+    hasTray: false,
+    stageClassName: 'translate-x-0 -translate-y-[4%] sm:-translate-y-[3%] scale-100',
+  };
+}
+

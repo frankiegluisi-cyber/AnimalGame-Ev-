@@ -69,14 +69,18 @@ import { ShopModal } from './components/ShopModal';
 import { ParentControlsModal } from './components/ParentControlsModal';
 import { CoinIcon } from './components/HudIcons';
 import {
+  BEDTIME_ACTIVITIES,
   DEV_BONUS_COINS,
   PET_SAVE_STORAGE_KEY,
+  getBedtimeActivityReaction,
+  getPetStageClearance,
   getToyTapBackReaction,
   grantBonusCoinsAndPersist,
   loadBedtimeMode,
   resolveRoomScene,
   saveBedtimeMode,
   toggleBedtimeMode,
+  type BedtimeActivityId,
 } from './game/phase6Helpers';
 import livingRoomImg from './assets/images/pip_living_room_1797784817200.jpg';
 import bathRoomImg from './assets/images/pip_bath_room_1797784819393.jpg';
@@ -295,11 +299,14 @@ export default function App() {
   const [showRename, setShowRename] = useState(false);
   const [showShop, setShowShop] = useState(false);
   const [showParentControls, setShowParentControls] = useState(false);
+  const [starGlowActive, setStarGlowActive] = useState(false);
   const [imageErrorMap, setImageErrorMap] = useState<Record<string, boolean>>(
     {}
   );
 
   // Refs for stable zero-echo voice loop & timers
+  const starGlowTimerRef = useRef<number | null>(null);
+  const bedtimeStoryIdxRef = useRef(0);
   const saveStateRef = useRef(saveState);
   saveStateRef.current = saveState;
   const mutedRef = useRef(muted);
@@ -1292,6 +1299,9 @@ export default function App() {
       if (guideTriggerTimerRef.current !== null) {
         window.clearTimeout(guideTriggerTimerRef.current);
       }
+      if (starGlowTimerRef.current !== null) {
+        window.clearTimeout(starGlowTimerRef.current);
+      }
       clearEatingSequence();
       clearPlayedToy();
       stopAllVoiceAndAudio();
@@ -1469,6 +1479,17 @@ export default function App() {
       clearEatingSequence();
       clearPlayedToy();
       stopParrotEcho(true);
+
+      // Tapping Feed, Bath, or Play while in Bedtime Mode smoothly wakes up to Daytime
+      if (bedtimeModeRef.current && mode !== 'tickle') {
+        bedtimeModeRef.current = false;
+        setBedtimeMode(false);
+        setStarGlowActive(false);
+        saveBedtimeMode(
+          false,
+          typeof window !== 'undefined' ? window.localStorage : null
+        );
+      }
 
       // Clear active gentle nudge immediately once toddler starts that activity
       if (mode === 'feed' && activeNudgeRef.current === 'hungry') {
@@ -2155,7 +2176,7 @@ export default function App() {
     [speakPipLine]
   );
 
-  // === PHASE 6: BEDTIME WIND-DOWN & PARENT/DEV CONTROLS ===
+  // === PHASE 6 / STAGE 1: BEDTIME WIND-DOWN & PARENT/DEV CONTROLS ===
   const handleToggleBedtime = useCallback(() => {
     soundFx.unlock();
     dismissGuide();
@@ -2174,14 +2195,56 @@ export default function App() {
       setSpeechText(
         `Shhh... starry bedtime wind-down! Cozy night-night time for ${saveStateRef.current.petName}.`
       );
+      showGuideOnce('bed_toggle', 220);
     } else {
+      setStarGlowActive(false);
       soundFx.playSparkleChime();
       triggerCue('wave', 'happy');
       setSpeechText(
         `Good morning sunshine! Let us play with ${saveStateRef.current.petName}!`
       );
     }
-  }, [activeMode, dismissGuide, triggerCue]);
+  }, [activeMode, dismissGuide, showGuideOnce, triggerCue]);
+
+  const handleBedtimeActivity = useCallback(
+    (id: BedtimeActivityId) => {
+      soundFx.unlock();
+      dismissGuide();
+      const act = getBedtimeActivityReaction(id);
+      let spoken = act.spokenLine;
+      let caption = act.speechCaption;
+
+      if (act.sfx === 'lullaby') {
+        soundFx.playLullabyHush();
+      } else if (act.sfx === 'sparkle') {
+        soundFx.playSparkleChime();
+        setStarGlowActive(true);
+        if (starGlowTimerRef.current !== null) {
+          window.clearTimeout(starGlowTimerRef.current);
+        }
+        starGlowTimerRef.current = window.setTimeout(() => {
+          setStarGlowActive(false);
+          starGlowTimerRef.current = null;
+        }, 3200);
+      } else {
+        soundFx.playPurr();
+        const storyLines = [
+          'Once upon a cozy moonbeam, a sleepy little bunny yawned goodnight.',
+          'Under a twinkling quilt of stars, two best friends counted three soft clouds.',
+          'Goodnight moon, goodnight room, sweet dreams until the morning sun!',
+        ];
+        const idx = bedtimeStoryIdxRef.current % storyLines.length;
+        bedtimeStoryIdxRef.current += 1;
+        spoken = storyLines[idx];
+        caption = storyLines[idx];
+      }
+
+      triggerCue(act.cue, act.emotion);
+      setSpeechText(caption);
+      speakPipLine(spoken, act.mood);
+    },
+    [dismissGuide, triggerCue, speakPipLine]
+  );
 
   const handleDevAddBonusCoins = useCallback(() => {
     soundFx.unlock();
@@ -2236,6 +2299,7 @@ export default function App() {
     setBathFoamSpots([]);
     bathCelebratedRef.current = false;
     setTickleProgress(0);
+    setStarGlowActive(false);
     setGameState('playing');
     setSpeechText(`Boop-a-doop! I am ${fresh.petName}! Let us play together!`);
     triggerCue('wave', 'happy');
@@ -2244,6 +2308,7 @@ export default function App() {
 
   const activeBackdrop = ROOM_BACKDROPS[room];
   const smudgesRemaining = bathSmudges.filter((s) => !s.cleaned).length;
+  const stageClearance = getPetStageClearance(gameState, activeMode, bedtimeMode);
 
   return (
     <main
@@ -2286,15 +2351,37 @@ export default function App() {
         )}
       </div>
 
-      {/* Interactive Character Stage */}
+      {/* Nighttime Star Glow Twinkle Shower */}
+      {bedtimeMode && starGlowActive && (
+        <div
+          aria-hidden="true"
+          data-testid="bedtime-star-glow-overlay"
+          className="pointer-events-none fixed inset-0 z-15 overflow-hidden"
+        >
+          {[
+            { left: '14%', top: '18%', delay: '0s' },
+            { left: '28%', top: '26%', delay: '0.2s' },
+            { left: '72%', top: '22%', delay: '0.1s' },
+            { left: '84%', top: '34%', delay: '0.35s' },
+            { left: '20%', top: '48%', delay: '0.15s' },
+            { left: '76%', top: '52%', delay: '0.28s' },
+          ].map((star, idx) => (
+            <span
+              key={idx}
+              style={{ left: star.left, top: star.top, animationDelay: star.delay }}
+              className="absolute text-2xl sm:text-3xl text-[#FFE57F] drop-shadow-[0_0_10px_rgba(255,229,127,0.95)] animate-spot-twinkle"
+            >
+              ✦
+            </span>
+          ))}
+        </div>
+      )}
+
+      {/* Interactive Character Stage with Dynamic HUD Clearance */}
       <div
         className={`relative z-10 w-full h-full flex items-center justify-center transition-all duration-500 ease-out ${
           bedtimeMode ? 'brightness-[0.94]' : ''
-        } ${
-          gameState === 'title'
-            ? 'md:translate-x-[18%] translate-y-[14%]'
-            : 'translate-x-0 -translate-y-[6%] sm:-translate-y-[5%]'
-        }`}
+        } ${stageClearance.stageClassName}`}
       >
         <PipCharacterRig
           petId={saveState.activePetId as PetId}
@@ -2322,6 +2409,74 @@ export default function App() {
           onTapPlayedToy={handleTapPlayedToy}
         />
       </div>
+
+      {/* TAP-THE-BED DAY/NIGHT INTERACTIVE HIT-ZONE (Living & Night Rooms) */}
+      {gameState === 'playing' && (room === 'living' || room === 'night') && (
+        <>
+          {room === 'night' && (
+            <button
+              type="button"
+              tabIndex={-1}
+              aria-label="Tap cozy bed to switch back to Daytime"
+              onClick={handleToggleBedtime}
+              className="hidden md:block fixed left-[9%] top-[54%] w-[24%] h-[22%] z-20 cursor-pointer bg-transparent rounded-3xl focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-[#FFE082]"
+            />
+          )}
+          <button
+            type="button"
+            data-testid="room-bed-toggle"
+            aria-pressed={bedtimeMode}
+            aria-label={
+              bedtimeMode
+                ? 'Tap cozy bed to wake up for Daytime'
+                : 'Tap cozy bed for Nighttime Bedtime mode'
+            }
+            onClick={(e) => {
+              e.currentTarget.blur();
+              handleToggleBedtime();
+            }}
+            className={`fixed right-2.5 sm:right-5 top-[60%] -translate-y-1/2 z-25 pointer-events-auto flex flex-col items-center justify-center gap-0.5 min-w-[72px] min-h-[72px] sm:min-w-[84px] sm:min-h-[84px] px-2.5 py-2 rounded-[26px] border-[3px] border-[#2D231E] cursor-pointer touch-manipulation select-none active:scale-95 transition-all duration-200 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#FFE082] ${
+              bedtimeMode
+                ? 'bg-[#2C335E]/95 text-[#FFE89E] ring-4 ring-[#FFE082]/65 shadow-[0_4px_0_#2D231E,0_0_22px_rgba(255,224,130,0.65)] hover:bg-[#374074]'
+                : 'bg-[#FFF7E2]/94 text-[#2D231E] ring-2 ring-[#FFE082]/60 shadow-[0_4px_0_#2D231E,0_0_18px_rgba(245,184,61,0.38)] hover:bg-[#FFEDBF]'
+            }`}
+          >
+            <svg viewBox="0 0 64 52" className="w-11 h-9 sm:w-12 sm:h-10 shrink-0" aria-hidden="true">
+              {/* Headboard */}
+              <rect x="6" y="14" width="10" height="28" rx="4" fill="#9E6236" stroke="#2D231E" strokeWidth="2.5" />
+              <rect x="50" y="22" width="8" height="20" rx="3" fill="#9E6236" stroke="#2D231E" strokeWidth="2.5" />
+              {/* Pillow */}
+              <ellipse cx="21" cy="24" rx="8" ry="5" fill="#FFFDF7" stroke="#2D231E" strokeWidth="2.2" />
+              {/* Cozy Quilt Blanket */}
+              <path
+                d="M16 25 H52 C54 25, 56 27, 56 30 V37 H16 Z"
+                fill={bedtimeMode ? '#6B77D8' : '#F48A77'}
+                stroke="#2D231E"
+                strokeWidth="2.5"
+                strokeLinejoin="round"
+              />
+              <path d="M28 25 V37 M40 25 V37" stroke="#FFFDF7" strokeWidth="1.8" opacity="0.55" />
+              {/* Bed legs */}
+              <rect x="9" y="38" width="46" height="5" rx="2" fill="#C68642" stroke="#2D231E" strokeWidth="2.2" />
+              {/* Moon or Sun Badge */}
+              {bedtimeMode ? (
+                <circle cx="48" cy="11" r="7.5" fill="#FFD44A" stroke="#2D231E" strokeWidth="2" />
+              ) : (
+                <path
+                  d="M49 5 A7 7 0 1 0 55 14 A5.5 5.5 0 1 1 49 5 Z"
+                  fill="#FFE082"
+                  stroke="#2D231E"
+                  strokeWidth="2"
+                  strokeLinejoin="round"
+                />
+              )}
+            </svg>
+            <span className="font-display text-[11px] sm:text-xs font-extrabold leading-none">
+              {bedtimeMode ? 'Wake Up' : 'Bedtime'}
+            </span>
+          </button>
+        </>
+      )}
 
       {/* POPPABLE IRIDESCENT FLOATING BUBBLES FROM BATH BUBBLE WAND (+2 COINS EACH) */}
       {gameState === 'playing' && activeMode === 'bath' && wandBubbles.length > 0 && (
@@ -2371,7 +2526,6 @@ export default function App() {
       {gameState !== 'title' && (
         <CareHudAndDock
           petName={saveState.petName}
-          meters={saveState.meters}
           coins={saveState.coins}
           unlockedPetIds={saveState.unlockedPetIds}
           activeMode={activeMode}
@@ -2383,14 +2537,12 @@ export default function App() {
                 : null
           }
           muted={muted}
-          bedtimeMode={bedtimeMode}
           speechText={speechText}
           voiceStatus={voiceStatus}
           voiceNotice={voiceNotice}
           parrotEchoState={parrotEchoState}
           tickleProgress={tickleProgress}
           onSelectMode={handleSelectMode}
-          onToggleBedtime={handleToggleBedtime}
           onToggleParrotEcho={handleToggleParrotEcho}
           onToggleMute={() => {
             setMuted((prev) => {
@@ -2416,31 +2568,59 @@ export default function App() {
           onOpenShop={() => setShowShop(true)}
           onOpenParentControls={() => setShowParentControls(true)}
         >
-          <DraggableCareTools
-            activeMode={activeMode}
-            waterOn={waterOn}
-            smudgesRemaining={smudgesRemaining}
-            foamCount={bathFoamSpots.length}
-            equippedAccessories={saveState.equippedAccessories}
-            onFoodHoverChange={setIsFoodHovering}
-            onFeedDrop={handleFeedDrop}
-            onSpongeScrub={handleSpongeScrub}
-            onToggleWater={handleToggleWater}
-            onWandBubbleTrail={handleWandBubbleTrail}
-            onDuckSplash={handleDuckSplash}
-            onShapeMatch={handleShapeMatch}
-            onToyHoverChange={setIsToyHovering}
-            onToyDrop={handleToyDrop}
-            onAccessoryHoverChange={setIsAccessoryHovering}
-            onAccessoryDrop={handleAccessoryDrop}
-            onDancePad={handleDancePad}
-            playSubMode={playSubMode}
-            onPlayTabChange={handlePlayTabChange}
-            onUserInteract={dismissGuide}
-            onDraggingChange={(dragging) => {
-              isDraggingRef.current = dragging;
-            }}
-          />
+          {bedtimeMode ? (
+            <div
+              data-testid="bedtime-activities-tray"
+              role="region"
+              aria-label="Cozy nighttime activities"
+              className="pointer-events-auto flex flex-wrap items-center justify-center max-w-[96vw] gap-2 sm:gap-3 px-3 sm:px-4 py-2 rounded-3xl bg-[#252B4D]/94 border-[2.5px] border-[#FFE082]/75 shadow-[0_5px_0_rgba(16,20,44,0.45)] animate-pop-in"
+            >
+              {BEDTIME_ACTIVITIES.map((act) => (
+                <button
+                  key={act.id}
+                  type="button"
+                  data-testid={`bedtime-activity-${act.id}`}
+                  onClick={() => handleBedtimeActivity(act.id)}
+                  className="flex items-center gap-2 min-h-[52px] px-3.5 sm:px-4 py-2 rounded-2xl bg-[#343D6E] hover:bg-[#414C86] text-[#FFFDF7] border-2 border-[#FFE082]/70 shadow-[0_3px_0_#141938] active:scale-95 transition-all cursor-pointer touch-manipulation select-none font-display text-xs sm:text-base font-extrabold"
+                >
+                  <span aria-hidden="true" className="text-lg sm:text-xl leading-none">
+                    {act.id === 'cozy_lullaby'
+                      ? '🎵'
+                      : act.id === 'star_glow'
+                        ? '✨'
+                        : '📖'}
+                  </span>
+                  <span>{act.label}</span>
+                </button>
+              ))}
+            </div>
+          ) : (
+            <DraggableCareTools
+              activeMode={activeMode}
+              waterOn={waterOn}
+              smudgesRemaining={smudgesRemaining}
+              foamCount={bathFoamSpots.length}
+              equippedAccessories={saveState.equippedAccessories}
+              onFoodHoverChange={setIsFoodHovering}
+              onFeedDrop={handleFeedDrop}
+              onSpongeScrub={handleSpongeScrub}
+              onToggleWater={handleToggleWater}
+              onWandBubbleTrail={handleWandBubbleTrail}
+              onDuckSplash={handleDuckSplash}
+              onShapeMatch={handleShapeMatch}
+              onToyHoverChange={setIsToyHovering}
+              onToyDrop={handleToyDrop}
+              onAccessoryHoverChange={setIsAccessoryHovering}
+              onAccessoryDrop={handleAccessoryDrop}
+              onDancePad={handleDancePad}
+              playSubMode={playSubMode}
+              onPlayTabChange={handlePlayTabChange}
+              onUserInteract={dismissGuide}
+              onDraggingChange={(dragging) => {
+                isDraggingRef.current = dragging;
+              }}
+            />
+          )}
         </CareHudAndDock>
       )}
 

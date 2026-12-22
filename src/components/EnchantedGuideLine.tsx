@@ -7,7 +7,8 @@ export type GuideSegment =
   | 'tickle'
   | 'play_shapes'
   | 'play_toys'
-  | 'play_dressup';
+  | 'play_dressup'
+  | 'bed_toggle';
 
 interface EnchantedGuideLineProps {
   segment: GuideSegment | null;
@@ -16,6 +17,7 @@ interface EnchantedGuideLineProps {
 
 interface GuideGeometry {
   pathD: string;
+  startPoint?: { x: number; y: number };
   endPoint?: { x: number; y: number };
   spots?: Array<{ x: number; y: number }>;
   accentColor: string;
@@ -43,15 +45,32 @@ function computeGuideGeometry(segment: GuideSegment): GuideGeometry | null {
   const pipHeadY = pip.rect.top + pip.rect.height * 0.25;
   const pipBellyY = pip.rect.top + pip.rect.height * 0.64;
 
+  if (segment === 'bed_toggle') {
+    const bed = getCenter('[data-testid="room-bed-toggle"]');
+    if (!bed) return null;
+    const startX = pip.rect.right - pip.rect.width * 0.14;
+    const startY = pipMouthY + 12;
+    const ctrlX = (startX + bed.x) / 2;
+    const ctrlY = Math.min(startY, bed.y) - 46;
+    return {
+      pathD: `M ${startX} ${startY} Q ${ctrlX} ${ctrlY} ${bed.x} ${bed.y}`,
+      startPoint: { x: startX, y: startY },
+      endPoint: { x: bed.x, y: bed.y },
+      accentColor: '#FFE082',
+    };
+  }
+
   if (segment === 'feed') {
     const food =
       getCenter('[data-testid^="food-item-"]') ??
       getCenter('[data-testid="feed-tray"]');
     if (!food) return null;
+    const start = { x: food.x, y: food.y - 14 };
     const ctrlX = (food.x + pipMouthX) / 2 - 42;
     const ctrlY = Math.min(food.y, pipMouthY) - 24;
     return {
-      pathD: `M ${food.x} ${food.y - 14} Q ${ctrlX} ${ctrlY} ${pipMouthX} ${pipMouthY}`,
+      pathD: `M ${start.x} ${start.y} Q ${ctrlX} ${ctrlY} ${pipMouthX} ${pipMouthY}`,
+      startPoint: start,
       endPoint: { x: pipMouthX, y: pipMouthY },
       accentColor: '#FF8A65',
     };
@@ -60,10 +79,12 @@ function computeGuideGeometry(segment: GuideSegment): GuideGeometry | null {
   if (segment === 'bath_scrub') {
     const sponge = getCenter('[data-testid="bath-sponge"]');
     if (!sponge) return null;
+    const start = { x: sponge.x, y: sponge.y - 14 };
     const leftCheekX = pip.rect.left + pip.rect.width * 0.36;
     const rightCheekX = pip.rect.left + pip.rect.width * 0.64;
     return {
-      pathD: `M ${sponge.x} ${sponge.y - 14} Q ${sponge.x - 40} ${pipBellyY + 35} ${leftCheekX} ${pipBellyY} C ${leftCheekX + 20} ${pipBellyY - 46}, ${rightCheekX - 18} ${pipBellyY + 38}, ${rightCheekX} ${pipMouthY + 12}`,
+      pathD: `M ${start.x} ${start.y} Q ${sponge.x - 40} ${pipBellyY + 35} ${leftCheekX} ${pipBellyY} C ${leftCheekX + 20} ${pipBellyY - 46}, ${rightCheekX - 18} ${pipBellyY + 38}, ${rightCheekX} ${pipMouthY + 12}`,
+      startPoint: start,
       endPoint: { x: rightCheekX, y: pipMouthY + 12 },
       accentColor: '#4CC2E0',
     };
@@ -78,6 +99,7 @@ function computeGuideGeometry(segment: GuideSegment): GuideGeometry | null {
     const ctrlY = (startY + waterBtn.y) / 2 - 14;
     return {
       pathD: `M ${startX} ${startY} Q ${ctrlX} ${ctrlY} ${waterBtn.x} ${waterBtn.y - 16}`,
+      startPoint: { x: startX, y: startY },
       endPoint: { x: waterBtn.x, y: waterBtn.y },
       accentColor: '#2BA89E',
     };
@@ -110,10 +132,12 @@ function computeGuideGeometry(segment: GuideSegment): GuideGeometry | null {
       getCenter(`[data-testid="shape-target-${shapeId}"]`) ??
       getCenter('[data-testid="shape-targets-bar"]');
     if (!target) return null;
+    const start = { x: shapeDrag.x, y: shapeDrag.y - 16 };
     const ctrlX = (shapeDrag.x + target.x) / 2 - 48;
     const ctrlY = (shapeDrag.y + target.y) / 2;
     return {
-      pathD: `M ${shapeDrag.x} ${shapeDrag.y - 16} Q ${ctrlX} ${ctrlY} ${target.x} ${target.y + 10}`,
+      pathD: `M ${start.x} ${start.y} Q ${ctrlX} ${ctrlY} ${target.x} ${target.y + 10}`,
+      startPoint: start,
       endPoint: { x: target.x, y: target.y },
       accentColor: '#F5B83D',
     };
@@ -122,10 +146,12 @@ function computeGuideGeometry(segment: GuideSegment): GuideGeometry | null {
   if (segment === 'play_toys') {
     const toy = getCenter('[data-testid^="toy-drag-"]');
     if (!toy) return null;
+    const start = { x: toy.x, y: toy.y - 16 };
     const ctrlX = (toy.x + pipMouthX) / 2 - 48;
     const ctrlY = (toy.y + pipMouthY) / 2 - 20;
     return {
-      pathD: `M ${toy.x} ${toy.y - 16} Q ${ctrlX} ${ctrlY} ${pipMouthX} ${pipMouthY}`,
+      pathD: `M ${start.x} ${start.y} Q ${ctrlX} ${ctrlY} ${pipMouthX} ${pipMouthY}`,
+      startPoint: start,
       endPoint: { x: pipMouthX, y: pipMouthY },
       accentColor: '#2BA89E',
     };
@@ -134,10 +160,12 @@ function computeGuideGeometry(segment: GuideSegment): GuideGeometry | null {
   // play_dressup
   const hat = getCenter('[data-testid^="dressup-drag-"]');
   if (!hat) return null;
+  const start = { x: hat.x, y: hat.y - 16 };
   const ctrlX = (hat.x + pipMouthX) / 2 - 52;
   const ctrlY = (hat.y + pipHeadY) / 2 - 18;
   return {
-    pathD: `M ${hat.x} ${hat.y - 16} Q ${ctrlX} ${ctrlY} ${pipMouthX} ${pipHeadY}`,
+    pathD: `M ${start.x} ${start.y} Q ${ctrlX} ${ctrlY} ${pipMouthX} ${pipHeadY}`,
+    startPoint: start,
     endPoint: { x: pipMouthX, y: pipHeadY },
     accentColor: '#9D7DE0',
   };
@@ -277,6 +305,23 @@ export const EnchantedGuideLine: React.FC<EnchantedGuideLineProps> = ({
           opacity="0.92"
           className="animate-guide-dash"
         />
+
+        {/* Soft pulsing start halo showing where the drag/tap begins */}
+        {geom.startPoint && (
+          <g transform={`translate(${geom.startPoint.x}, ${geom.startPoint.y})`}>
+            <circle
+              r="18"
+              fill={geom.accentColor}
+              opacity="0.24"
+              className="animate-spot-twinkle"
+            />
+            <circle
+              r="9"
+              fill="#FFFDF7"
+              opacity="0.72"
+            />
+          </g>
+        )}
 
         {/* Soft pulsing destination halo */}
         {geom.endPoint && (

@@ -2,14 +2,12 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   Maximize2,
   Minimize2,
-  Moon,
   Pencil,
   Settings,
   ShoppingBag,
-  Sun,
   X,
 } from 'lucide-react';
-import { getNextLockedPetTarget, type CareMeters } from '../game/petEngine';
+import { getNextLockedPetTarget } from '../game/petEngine';
 import type { ActiveMode } from '../game/localCompanion';
 import {
   PARENT_SETTINGS_HOLD_MS,
@@ -22,9 +20,7 @@ import {
   toggleDocumentFullscreen,
 } from '../game/phase6Helpers';
 import {
-  EnergyIcon,
   GamepadHudIcon,
-  HappinessIcon,
   HungerIcon,
   HygieneIcon,
   SoundOffIcon,
@@ -38,13 +34,11 @@ export type ParrotEchoState = 'idle' | 'listening' | 'talking';
 
 interface CareHudAndDockProps {
   petName: string;
-  meters: CareMeters;
   coins: number;
   unlockedPetIds?: readonly string[];
   activeMode: ActiveMode;
   shimmerMode?: ActiveMode | null;
   muted: boolean;
-  bedtimeMode?: boolean;
   speechText: string;
   voiceStatus: VoiceStatus;
   voiceNotice?: string | null;
@@ -52,53 +46,12 @@ interface CareHudAndDockProps {
   tickleProgress?: number;
   onSelectMode: (mode: ActiveMode) => void;
   onToggleMute: () => void;
-  onToggleBedtime?: () => void;
   onToggleParrotEcho?: () => void;
   onOpenShop?: () => void;
   onOpenParentControls?: () => void;
   onParentExitHoldComplete: () => void;
   onOpenRename: () => void;
   children?: React.ReactNode;
-}
-
-interface MeterBarProps {
-  label: string;
-  value: number;
-  barColor: string;
-  icon: React.ReactNode;
-}
-
-function MeterBar({ label, value, barColor, icon }: MeterBarProps) {
-  const isLow = value < 30;
-  return (
-    <div
-      className={`flex items-center gap-1 sm:gap-2 px-1.5 sm:px-2.5 py-1 sm:py-1.5 rounded-2xl border-2 backdrop-blur-[2px] shadow-[0_2px_0_rgba(45,35,30,0.16)] transition-colors ${
-        isLow
-          ? 'bg-[#FFF0EC]/96 border-[#D9534F]'
-          : 'bg-[#FFFDF7]/95 border-[#2D231E]'
-      }`}
-      aria-label={`${label}: ${value} percent${isLow ? ', needs care' : ''}`}
-    >
-      <div className="shrink-0">{icon}</div>
-      <div className="min-w-[48px] sm:min-w-[74px]">
-        <div className="flex items-center justify-between gap-1.5 text-[10px] sm:text-[11px] font-bold leading-none text-[#2D231E]">
-          <span>{label}</span>
-          <span className={`tabular-nums ${isLow ? 'text-[#C93C38]' : ''}`}>
-            {value}%
-          </span>
-        </div>
-        <div className="mt-1 h-2 w-full rounded-full bg-[#E8DEC8] overflow-hidden border border-[#2D231E]/25">
-          <div
-            className="h-full rounded-full transition-transform duration-300 origin-left"
-            style={{
-              backgroundColor: isLow ? '#E0524D' : barColor,
-              transform: `scaleX(${Math.max(0.03, value / 100)})`,
-            }}
-          />
-        </div>
-      </div>
-    </div>
-  );
 }
 
 function TickleFeatherIcon({ className = 'w-6 h-6' }: { className?: string }) {
@@ -158,7 +111,7 @@ function VoiceStatusIndicator({
       aria-live="polite"
       data-testid="voice-status-indicator"
       data-voice-status={status}
-      className="pointer-events-none select-none inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#FFFDF7]/92 border-2 border-[#2D231E]/85 shadow-sm text-[11px] font-display font-bold text-[#2D231E]"
+      className="pointer-events-none select-none inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1 rounded-full bg-[#FFFDF7]/92 border-2 border-[#2D231E]/85 shadow-sm text-[11px] font-display font-bold text-[#2D231E]"
     >
       <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${dotClass}`} />
       <svg
@@ -201,7 +154,7 @@ function VoiceStatusIndicator({
           />
         )}
       </svg>
-      <span className="whitespace-nowrap">{label}</span>
+      <span className="hidden sm:inline whitespace-nowrap">{label}</span>
     </div>
   );
 }
@@ -250,13 +203,11 @@ const DOCK_BUTTONS: ReadonlyArray<{
 
 export const CareHudAndDock: React.FC<CareHudAndDockProps> = ({
   petName,
-  meters,
   coins,
   unlockedPetIds = ['pip'],
   activeMode,
   shimmerMode = null,
   muted,
-  bedtimeMode = false,
   speechText,
   voiceStatus,
   voiceNotice,
@@ -264,7 +215,6 @@ export const CareHudAndDock: React.FC<CareHudAndDockProps> = ({
   tickleProgress = 0,
   onSelectMode,
   onToggleMute,
-  onToggleBedtime,
   onToggleParrotEcho,
   onOpenShop,
   onOpenParentControls,
@@ -435,54 +385,11 @@ export const CareHudAndDock: React.FC<CareHudAndDockProps> = ({
 
   return (
     <div className="fixed inset-0 z-30 pointer-events-none flex flex-col justify-between p-1.5 sm:p-2.5">
-      {/* TOP PERIMETER HUD */}
-      <div className="flex flex-wrap items-start justify-between gap-1.5 sm:gap-2 pointer-events-none">
-        {/* Left: 4 Care Meters */}
-        <div className="flex flex-wrap items-center gap-1 sm:gap-1.5 pointer-events-auto">
-          <MeterBar
-            label="Hunger"
-            value={meters.hunger}
-            barColor="#F48A77"
-            icon={<HungerIcon className="w-4 h-4 sm:w-5 sm:h-5" />}
-          />
-          <MeterBar
-            label="Happy"
-            value={meters.happiness}
-            barColor="#F4715E"
-            icon={<HappinessIcon className="w-4 h-4 sm:w-5 sm:h-5" />}
-          />
-          <MeterBar
-            label="Energy"
-            value={meters.energy}
-            barColor="#F5B83D"
-            icon={<EnergyIcon className="w-4 h-4 sm:w-5 sm:h-5" />}
-          />
-          <MeterBar
-            label="Clean"
-            value={meters.hygiene}
-            barColor="#2BA89E"
-            icon={<HygieneIcon className="w-4 h-4 sm:w-5 sm:h-5" />}
-          />
-        </div>
-
-        {/* Right: Voice Dot, Name Tag, Coin Jar/Shop, Bedtime, Mute, Fullscreen, Parent Gear (5s), Exit X (1.8s) */}
-        <div className="flex flex-wrap items-center justify-end gap-1 sm:gap-1.5 pointer-events-auto">
-          <VoiceStatusIndicator status={voiceStatus} notice={voiceNotice} />
-
-          <button
-            type="button"
-            onClick={(e) => {
-              e.currentTarget.blur();
-              onOpenRename();
-            }}
-            aria-label={`Rename ${petName}`}
-            className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-2xl bg-[#FFFDF7]/95 backdrop-blur-[2px] border-2 border-[#2D231E] shadow-[0_2px_0_rgba(45,35,30,0.16)] font-display font-bold text-[#2D231E] hover:bg-[#FAF1E1] active:scale-95 transition-all duration-150 cursor-pointer whitespace-nowrap"
-          >
-            <span>{petName}</span>
-            <Pencil className="w-3.5 h-3.5 text-[#6B574A]" aria-hidden="true" />
-          </button>
-
-          {/* Visual Star / Coin Jar Milestone Badge — taps directly into the Mystery Pet Shop */}
+      {/* TOP PERIMETER HUD (Uncrowded single row: Shop/Voice on left, compact utilities on right) */}
+      <div className="flex items-center justify-between gap-2 pointer-events-none">
+        {/* Top-Left: Prominent Joyful Shop / Coin Jar + Compact Voice Dot + Name Pill */}
+        <div className="flex items-center gap-1.5 sm:gap-2 pointer-events-auto min-w-0">
+          {/* Prominent Joyful Shop / Coin Jar Button */}
           <button
             type="button"
             data-testid="coin-counter"
@@ -498,13 +405,13 @@ export const CareHudAndDock: React.FC<CareHudAndDockProps> = ({
                 ? `Open Pet Shop — ready to hatch ${nextLockedPet.eggLabel}!`
                 : 'Open Pet Shop'
             }
-            className={`relative flex items-center gap-1.5 px-2.5 sm:px-3 py-1 rounded-2xl backdrop-blur-[2px] border-[2.5px] border-[#2D231E] font-display font-bold text-[#B87412] tabular-nums whitespace-nowrap transition-all duration-200 cursor-pointer active:scale-95 ${
+            className={`relative flex items-center gap-2 min-h-[56px] px-3 sm:px-4 py-1.5 rounded-[24px] backdrop-blur-[2px] border-[3px] border-[#2D231E] font-display font-extrabold text-[#B87412] tabular-nums whitespace-nowrap transition-all duration-200 cursor-pointer active:scale-95 ${
               isCoinJarFull
-                ? 'bg-[#FFF6D6]/98 shadow-[0_3px_0_rgba(45,35,30,0.22),0_0_16px_rgba(255,212,74,0.8)] ring-2 ring-[#FFD44A]/80 hover:bg-[#FFF0BD]'
-                : 'bg-[#FFFDF7]/96 shadow-[0_3px_0_rgba(45,35,30,0.2)] hover:bg-[#FFF5D6]'
-            } ${coinBump ? 'scale-115 bg-[#FFF4CC]' : 'scale-100'}`}
+                ? 'bg-[#FFF5CC]/98 shadow-[0_4px_0_#2D231E,0_0_18px_rgba(255,212,74,0.85)] ring-4 ring-[#FFD44A]/80 hover:bg-[#FFEFA8]'
+                : 'bg-[#FFFDF7]/96 shadow-[0_4px_0_#2D231E] hover:bg-[#FFF5D6]'
+            } ${coinBump ? 'scale-110 bg-[#FFF4CC]' : 'scale-100'}`}
           >
-            <svg viewBox="0 0 28 32" className="w-6 h-7 shrink-0" aria-hidden="true">
+            <svg viewBox="0 0 28 32" className="w-7 h-8 shrink-0" aria-hidden="true">
               <defs>
                 <clipPath id="coinJarClip">
                   <rect x="4" y="8" width="20" height="21" rx="6" />
@@ -534,15 +441,15 @@ export const CareHudAndDock: React.FC<CareHudAndDockProps> = ({
               {/* Glass shine highlight */}
               <path d="M8 11 V23" stroke="#FFFFFF" strokeWidth="2" strokeLinecap="round" opacity="0.7" />
             </svg>
-            <span className="text-sm sm:text-base">{coins}</span>
-            <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-lg bg-[#FFE8A3] border border-[#2D231E]/40 text-[10px] sm:text-[11px] font-extrabold text-[#2D231E]">
-              <ShoppingBag className="w-3 h-3" aria-hidden="true" />
+            <span className="text-base sm:text-xl leading-none">{coins}</span>
+            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-[#FFD44A] border-2 border-[#2D231E] text-xs sm:text-sm font-extrabold text-[#2D231E] shadow-[0_2px_0_rgba(45,35,30,0.2)]">
+              <ShoppingBag className="w-4 h-4 sm:w-5 sm:h-5 shrink-0" aria-hidden="true" />
               <span>Shop</span>
             </span>
             {canHatchNext && (
               <span
                 aria-hidden="true"
-                className="pointer-events-none absolute -top-1.5 -right-1.5 w-4 h-4 rounded-full bg-[#F4715E] border-2 border-[#2D231E] text-[9px] font-black text-white flex items-center justify-center animate-bounce"
+                className="pointer-events-none absolute -top-2 -right-2 w-6 h-6 rounded-full bg-[#F4715E] border-2 border-[#2D231E] text-xs font-black text-white flex items-center justify-center shadow-sm animate-bounce"
               >
                 !
               </span>
@@ -557,35 +464,24 @@ export const CareHudAndDock: React.FC<CareHudAndDockProps> = ({
             )}
           </button>
 
-          {/* Bedtime Wind-Down Moon/Sun Toggle */}
+          <VoiceStatusIndicator status={voiceStatus} notice={voiceNotice} />
+
           <button
             type="button"
-            tabIndex={-1}
-            data-testid="bedtime-toggle-button"
-            aria-pressed={bedtimeMode}
             onClick={(e) => {
               e.currentTarget.blur();
-              onToggleBedtime?.();
+              onOpenRename();
             }}
-            aria-label={
-              bedtimeMode
-                ? 'Switch to daytime room'
-                : 'Switch to Bedtime Wind-Down mode'
-            }
-            title={bedtimeMode ? 'Daytime mode' : 'Bedtime Wind-Down mode'}
-            className={`w-9 h-9 sm:w-10 sm:h-10 rounded-2xl backdrop-blur-[2px] border-2 border-[#2D231E] shadow-[0_2px_0_rgba(45,35,30,0.16)] flex items-center justify-center active:scale-95 transition-all duration-150 cursor-pointer shrink-0 ${
-              bedtimeMode
-                ? 'bg-[#2C335E] text-[#FFE89E] hover:bg-[#374074]'
-                : 'bg-[#FFFDF7]/95 text-[#2D231E] hover:bg-[#FAF1E1]'
-            }`}
+            aria-label={`Rename ${petName}`}
+            className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-2xl bg-[#FFFDF7]/95 backdrop-blur-[2px] border-2 border-[#2D231E] shadow-[0_2px_0_rgba(45,35,30,0.16)] font-display font-bold text-[#2D231E] hover:bg-[#FAF1E1] active:scale-95 transition-all duration-150 cursor-pointer whitespace-nowrap"
           >
-            {bedtimeMode ? (
-              <Sun className="w-4 h-4 sm:w-5 sm:h-5" aria-hidden="true" />
-            ) : (
-              <Moon className="w-4 h-4 sm:w-5 sm:h-5" aria-hidden="true" />
-            )}
+            <span>{petName}</span>
+            <Pencil className="w-3.5 h-3.5 text-[#6B574A]" aria-hidden="true" />
           </button>
+        </div>
 
+        {/* Top-Right: Compact Mute, Fullscreen, 5s Parent Gear, 1.8s Exit X */}
+        <div className="flex items-center gap-1 sm:gap-1.5 shrink-0 pointer-events-auto">
           <button
             type="button"
             tabIndex={-1}
@@ -890,7 +786,7 @@ export const CareHudAndDock: React.FC<CareHudAndDockProps> = ({
       )}
 
       {/* BOTTOM ACTIVITY TOOLS SLOT + SIMPLIFIED 4-BUTTON TODDLER DOCK */}
-      <div className="flex flex-col items-center gap-1 sm:gap-1.5 pointer-events-none">
+      <div className="flex flex-col items-center gap-1 sm:gap-1.5 pointer-events-none pb-[max(0.5rem,env(safe-area-inset-bottom))]">
         {/* Mode-specific interactive tools (Feed / Bath / Play) */}
         {children}
 
@@ -898,9 +794,9 @@ export const CareHudAndDock: React.FC<CareHudAndDockProps> = ({
         <nav
           aria-label="Care modes"
           data-testid="bottom-dock"
-          className="pointer-events-auto w-full max-w-xl rounded-[30px] sm:rounded-[32px] bg-[#FFFDF7]/96 backdrop-blur-[2px] border-[3px] border-[#2D231E] shadow-[0_7px_0_rgba(45,35,30,0.3)] p-1.5 sm:p-2"
+          className="pointer-events-auto w-full max-w-lg sm:max-w-xl mx-auto rounded-[28px] sm:rounded-[30px] bg-[#FFFDF7]/96 backdrop-blur-[2px] border-[3px] border-[#2D231E] shadow-[0_6px_0_rgba(45,35,30,0.3)] p-1.5"
         >
-          <div className="grid grid-cols-4 gap-1.5 sm:gap-3">
+          <div className="grid grid-cols-4 gap-1.5 sm:gap-2.5">
             {DOCK_BUTTONS.map((btn) => {
               const isActive = activeMode === btn.mode;
               const isShimmering = shimmerMode === btn.mode && !isActive;
@@ -915,9 +811,9 @@ export const CareHudAndDock: React.FC<CareHudAndDockProps> = ({
                     e.currentTarget.blur();
                     onSelectMode(btn.mode);
                   }}
-                  className={`relative overflow-hidden flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-2 min-h-[62px] sm:min-h-[72px] px-1.5 sm:px-3.5 py-1.5 sm:py-2 rounded-[24px] sm:rounded-[26px] font-display text-xs sm:text-base font-bold border-[3px] border-[#2D231E] transition-all duration-150 cursor-pointer touch-manipulation select-none active:scale-95 active:translate-y-[2px] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#F5A623] ${
+                  className={`relative overflow-hidden flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-2 min-h-[56px] sm:min-h-[66px] px-1.5 sm:px-3.5 py-1 sm:py-1.5 rounded-[22px] sm:rounded-[24px] font-display text-xs sm:text-base font-bold border-[3px] border-[#2D231E] transition-all duration-150 cursor-pointer touch-manipulation select-none active:scale-95 active:translate-y-[2px] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#F5A623] ${
                     isActive
-                      ? `${btn.activeBg} -translate-y-1.5 shadow-[0_6px_0_#2D231E] ring-4 ${btn.ringColor}`
+                      ? `${btn.activeBg} -translate-y-1 shadow-[0_5px_0_#2D231E] ring-4 ${btn.ringColor}`
                       : `${btn.idleBg} shadow-[0_4px_0_#2D231E] hover:-translate-y-0.5`
                   } ${isShimmering ? 'animate-nudge-shimmer' : ''}`}
                 >

@@ -10,7 +10,10 @@ import {
   cancelPressHold,
   createIdlePressHold,
   evaluatePressHold,
+  getBedtimeActivityReaction,
   getFullscreenElement,
+  getPetStageClearance,
+  getTimeOfDayActivities,
   getToyTapBackReaction,
   grantBonusCoinsAndPersist,
   isFullscreenSupported,
@@ -153,4 +156,50 @@ test('Tap-Back toy reactions return boing for bouncy ball, hug/hearts for plushi
 test('Fullscreen helpers degrade gracefully when document or Fullscreen API is unavailable', () => {
   assert.equal(isFullscreenSupported(null), false);
   assert.equal(getFullscreenElement(null), null);
+});
+
+test('Time-of-day activity switch surfaces distinct Daytime modes vs Nighttime bedtime activities', () => {
+  const day = getTimeOfDayActivities(false);
+  assert.equal(day.phase, 'day');
+  assert.deepEqual(day.daytimeModes, ['feed', 'bath', 'tickle', 'play']);
+  assert.equal(day.bedtimeActivities.length, 0);
+
+  const night = getTimeOfDayActivities(true);
+  assert.equal(night.phase, 'night');
+  assert.equal(night.daytimeModes.length, 0);
+  assert.deepEqual(
+    night.bedtimeActivities.map((a) => a.id),
+    ['cozy_lullaby', 'star_glow', 'bedtime_story']
+  );
+
+  const lullaby = getBedtimeActivityReaction('cozy_lullaby');
+  assert.equal(lullaby.sfx, 'lullaby');
+  assert.equal(lullaby.emotion, 'sleepy');
+
+  const stars = getBedtimeActivityReaction('star_glow');
+  assert.equal(stars.sfx, 'sparkle');
+  assert.equal(stars.cue, 'rainbow_celebrate');
+
+  const story = getBedtimeActivityReaction('bedtime_story');
+  assert.equal(story.sfx, 'purr');
+  assert.equal(story.cue, 'purr');
+});
+
+test('getPetStageClearance shifts and scales Pip cleanly above open trays vs tray-free Tickle mode', () => {
+  const title = getPetStageClearance('title', 'feed', false);
+  assert.equal(title.hasTray, false);
+  assert.ok(title.stageClassName.includes('translate-y-[14%]'));
+
+  const feedTray = getPetStageClearance('playing', 'feed', false);
+  assert.equal(feedTray.hasTray, true);
+  assert.ok(feedTray.stageClassName.includes('-translate-y-[11%]'));
+  assert.ok(feedTray.stageClassName.includes('scale-[0.92]'));
+
+  const tickleNoTray = getPetStageClearance('playing', 'tickle', false);
+  assert.equal(tickleNoTray.hasTray, false);
+  assert.ok(tickleNoTray.stageClassName.includes('scale-100'));
+
+  const bedtimeTray = getPetStageClearance('playing', 'tickle', true);
+  assert.equal(bedtimeTray.hasTray, true);
+  assert.ok(bedtimeTray.stageClassName.includes('-translate-y-[11%]'));
 });

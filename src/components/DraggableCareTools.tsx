@@ -745,7 +745,7 @@ export const DraggableCareTools: React.FC<DraggableCareToolsProps> = ({
       {activeMode === 'play' && playTab === 'toys' && (
         <div
           data-testid="play-toy-hoop"
-          className="fixed right-3 sm:right-10 top-[44%] -translate-y-1/2 z-20 pointer-events-none flex flex-col items-center animate-float-gentle"
+          className="fixed right-3 sm:right-10 top-[34%] -translate-y-1/2 z-20 pointer-events-none flex flex-col items-center animate-float-gentle"
         >
           <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-full border-[5px] border-dashed border-[#F5B83D] bg-[#FFF4C2]/45 shadow-md flex items-center justify-center">
             <span className="font-display text-xs sm:text-sm font-bold text-[#2D231E]">
