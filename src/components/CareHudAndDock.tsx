@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  ArrowLeftRight,
   Maximize2,
   Minimize2,
   Pencil,
@@ -7,7 +8,11 @@ import {
   ShoppingBag,
   X,
 } from 'lucide-react';
-import { getNextLockedPetTarget } from '../game/petEngine';
+import {
+  MYSTERY_PET_CATALOG,
+  getNextLockedPetTarget,
+  type PetId,
+} from '../game/petEngine';
 import type { ActiveMode } from '../game/localCompanion';
 import {
   PARENT_SETTINGS_HOLD_MS,
@@ -34,6 +39,7 @@ export type ParrotEchoState = 'idle' | 'listening' | 'talking';
 
 interface CareHudAndDockProps {
   petName: string;
+  activePetId?: string;
   coins: number;
   unlockedPetIds?: readonly string[];
   activeMode: ActiveMode;
@@ -48,6 +54,7 @@ interface CareHudAndDockProps {
   onToggleMute: () => void;
   onToggleParrotEcho?: () => void;
   onOpenShop?: () => void;
+  onQuickSwitchPet?: (petId: PetId) => void;
   onOpenParentControls?: () => void;
   onParentExitHoldComplete: () => void;
   onOpenRename: () => void;
@@ -203,6 +210,7 @@ const DOCK_BUTTONS: ReadonlyArray<{
 
 export const CareHudAndDock: React.FC<CareHudAndDockProps> = ({
   petName,
+  activePetId = 'pip',
   coins,
   unlockedPetIds = ['pip'],
   activeMode,
@@ -217,6 +225,7 @@ export const CareHudAndDock: React.FC<CareHudAndDockProps> = ({
   onToggleMute,
   onToggleParrotEcho,
   onOpenShop,
+  onQuickSwitchPet,
   onOpenParentControls,
   onParentExitHoldComplete,
   onOpenRename,
@@ -478,6 +487,31 @@ export const CareHudAndDock: React.FC<CareHudAndDockProps> = ({
             <span>{petName}</span>
             <Pencil className="w-3.5 h-3.5 text-[#6B574A]" aria-hidden="true" />
           </button>
+
+          {unlockedPetIds.length > 1 && onQuickSwitchPet && (() => {
+            const idx = unlockedPetIds.indexOf(activePetId);
+            const nextId = unlockedPetIds[
+              (idx >= 0 ? idx + 1 : 0) % unlockedPetIds.length
+            ] as PetId;
+            const nextDef = MYSTERY_PET_CATALOG.find((p) => p.id === nextId);
+            const nextLabel = nextDef?.name ?? 'Next';
+            return (
+              <button
+                type="button"
+                data-testid="quick-pet-switcher"
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onQuickSwitchPet(nextId);
+                }}
+                aria-label={`Switch to ${nextLabel}`}
+                title={`Switch to ${nextLabel}`}
+                className="flex items-center gap-1 px-2.5 py-1.5 rounded-2xl bg-[#E6FAF7]/95 backdrop-blur-[2px] border-2 border-[#2D231E] shadow-[0_2px_0_rgba(45,35,30,0.16)] font-display text-xs sm:text-sm font-extrabold text-[#1F7A72] hover:bg-[#D2F4EF] active:scale-95 transition-all duration-150 cursor-pointer whitespace-nowrap"
+              >
+                <ArrowLeftRight className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span>{nextLabel}</span>
+              </button>
+            );
+          })()}
         </div>
 
         {/* Top-Right: Compact Mute, Fullscreen, 5s Parent Gear, 1.8s Exit X */}

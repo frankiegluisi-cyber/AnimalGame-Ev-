@@ -7,14 +7,20 @@ import {
   clampMeter,
   createInitialSaveState,
   createMemoryDeck,
+  getFoodsForPet,
   getLowestNeed,
   getNextLockedPetTarget,
+  getPetVoiceProfile,
+  getToysForPet,
   migratePetSaveState,
+  MYSTERY_PET_CATALOG,
   purchaseOrToggleAccessory,
   sanitizePetName,
   selectActivePet,
   SNACK_CATALOG,
   stripFormattingForSpeech,
+  unlockOrSelectRoomTheme,
+  unlockOrToggleFunUpgrade,
   unlockPet,
   validateStructuredReply,
 } from './petEngine';
@@ -183,6 +189,25 @@ test('migratePetSaveState preserves legacy coins/accessories and adds default pe
   assert.deepEqual(migrated.ownedAccessories, ['berry_bow']);
   assert.deepEqual(migrated.unlockedPetIds, ['pip']);
   assert.equal(migrated.activePetId, 'pip');
+  assert.deepEqual(migrated.unlockedRoomThemes, ['classic_cottage']);
+  assert.equal(migrated.activeRoomTheme, 'classic_cottage');
+  assert.deepEqual(migrated.unlockedTrails, []);
+  assert.equal(migrated.activeTrail, '');
+
+  // Legacy v1 save with mochi & biscuit unlocked keeps all coins & pets intact
+  const v1WithUnlocked = migratePetSaveState(
+    {
+      petName: 'Biscuit',
+      coins: 510,
+      unlockedPetIds: ['pip', 'mochi', 'biscuit'],
+      activePetId: 'biscuit',
+    },
+    5000
+  );
+  assert.equal(v1WithUnlocked.coins, 510);
+  assert.deepEqual(v1WithUnlocked.unlockedPetIds, ['pip', 'mochi', 'biscuit']);
+  assert.equal(v1WithUnlocked.activePetId, 'biscuit');
+  assert.deepEqual(v1WithUnlocked.unlockedRoomThemes, ['classic_cottage']);
 
   const invalidActive = migratePetSaveState(
     {
@@ -195,7 +220,7 @@ test('migratePetSaveState preserves legacy coins/accessories and adds default pe
   assert.equal(invalidActive.activePetId, 'pip');
 });
 
-test('unlockPet, selectActivePet, and getNextLockedPetTarget enforce prices and prevent duplicate buys', () => {
+test('unlockPet, selectActivePet, and getNextLockedPetTarget enforce prices and prevent duplicate buys across all 4 mystery eggs', () => {
   const init = createInitialSaveState(1000);
   assert.equal(getNextLockedPetTarget(init.unlockedPetIds)?.id, 'mochi');
   assert.equal(getNextLockedPetTarget(init.unlockedPetIds)?.cost, 150);
@@ -207,9 +232,9 @@ test('unlockPet, selectActivePet, and getNextLockedPetTarget enforce prices and 
   assert.deepEqual(tooPoor.state.unlockedPetIds, ['pip']);
 
   // Unlocks Mochi (150) cleanly
-  const unlockedMochi = unlockPet({ ...init, coins: 420 }, 'mochi');
+  const unlockedMochi = unlockPet({ ...init, coins: 1220 }, 'mochi');
   assert.equal(unlockedMochi.status, 'unlocked');
-  assert.equal(unlockedMochi.state.coins, 270);
+  assert.equal(unlockedMochi.state.coins, 1070);
   assert.deepEqual(unlockedMochi.state.unlockedPetIds, ['pip', 'mochi']);
   assert.equal(unlockedMochi.state.activePetId, 'mochi');
   assert.equal(unlockedMochi.state.petName, 'Mochi');
@@ -221,26 +246,128 @@ test('unlockPet, selectActivePet, and getNextLockedPetTarget enforce prices and 
   // Prevents duplicate purchase of Mochi
   const duplicateMochi = unlockPet(unlockedMochi.state, 'mochi');
   assert.equal(duplicateMochi.status, 'already_unlocked');
-  assert.equal(duplicateMochi.state.coins, 270);
+  assert.equal(duplicateMochi.state.coins, 1070);
 
   // Rejects switching to locked Biscuit
   const lockedSelect = selectActivePet(unlockedMochi.state, 'biscuit');
   assert.equal(lockedSelect.status, 'locked');
   assert.equal(lockedSelect.state.activePetId, 'mochi');
 
-  // Unlocks Biscuit (250), leaving 20 coins and no remaining locked targets
+  // Unlocks Biscuit (250) -> next target is Luma (350)
   const unlockedBiscuit = unlockPet(unlockedMochi.state, 'biscuit');
   assert.equal(unlockedBiscuit.status, 'unlocked');
-  assert.equal(unlockedBiscuit.state.coins, 20);
+  assert.equal(unlockedBiscuit.state.coins, 820);
   assert.equal(unlockedBiscuit.state.activePetId, 'biscuit');
   assert.equal(
-    getNextLockedPetTarget(unlockedBiscuit.state.unlockedPetIds),
+    getNextLockedPetTarget(unlockedBiscuit.state.unlockedPetIds)?.id,
+    'luma'
+  );
+
+  // Unlocks Luma (350) -> next target is Puddle (450)
+  const unlockedLuma = unlockPet(unlockedBiscuit.state, 'luma');
+  assert.equal(unlockedLuma.status, 'unlocked');
+  assert.equal(unlockedLuma.state.coins, 470);
+  assert.equal(unlockedLuma.state.activePetId, 'luma');
+  assert.equal(
+    getNextLockedPetTarget(unlockedLuma.state.unlockedPetIds)?.id,
+    'puddle'
+  );
+
+  // Unlocks Puddle (450), leaving 20 coins and no remaining locked targets
+  const unlockedPuddle = unlockPet(unlockedLuma.state, 'puddle');
+  assert.equal(unlockedPuddle.status, 'unlocked');
+  assert.equal(unlockedPuddle.state.coins, 20);
+  assert.equal(unlockedPuddle.state.activePetId, 'puddle');
+  assert.equal(
+    getNextLockedPetTarget(unlockedPuddle.state.unlockedPetIds),
     null
   );
 
+  // Prevents duplicate purchase of Puddle
+  const duplicatePuddle = unlockPet(unlockedPuddle.state, 'puddle');
+  assert.equal(duplicatePuddle.status, 'already_unlocked');
+  assert.equal(duplicatePuddle.state.coins, 20);
+
   // Switches freely between unlocked pets
-  const backToPip = selectActivePet(unlockedBiscuit.state, 'pip');
+  const backToPip = selectActivePet(unlockedPuddle.state, 'pip');
   assert.equal(backToPip.status, 'selected');
   assert.equal(backToPip.state.activePetId, 'pip');
   assert.equal(backToPip.state.petName, 'Pip');
+});
+
+test('each of the 5 pets resolves a unique voice profile, species favorite foods, and toys', () => {
+  assert.equal(MYSTERY_PET_CATALOG.length, 5);
+
+  const voices = new Set<string>();
+  const favoriteFoodPairs = new Set<string>();
+  const toySets = new Set<string>();
+
+  for (const pet of MYSTERY_PET_CATALOG) {
+    const voice = getPetVoiceProfile(pet.id);
+    assert.equal(voice.petId, pet.id);
+    voices.add(
+      `${voice.pitchOffset}|${voice.rateOffset}|${voice.mimicPlaybackRate}|${voice.geminiVoiceName}`
+    );
+
+    const foods = getFoodsForPet(pet.id);
+    assert.equal(foods.length, 5);
+    favoriteFoodPairs.add(`${foods[0].id}+${foods[1].id}`);
+
+    const toys = getToysForPet(pet.id);
+    assert.equal(toys.length, 3);
+    toySets.add(toys.map((t) => t.id).join(','));
+  }
+
+  assert.equal(voices.size, 5, 'Every pet has a distinct voice profile');
+  assert.equal(favoriteFoodPairs.size, 5, 'Every pet has unique species favorite foods');
+  assert.equal(toySets.size, 5, 'Every pet has a unique toy loadout');
+});
+
+test('unlockOrSelectRoomTheme and unlockOrToggleFunUpgrade deduct coins once and handle insufficient coins', () => {
+  const init = { ...createInitialSaveState(1000), coins: 200 };
+
+  const tooPoorRoom = unlockOrSelectRoomTheme(
+    { ...init, coins: 80 },
+    'pastel_cloud'
+  );
+  assert.equal(tooPoorRoom.status, 'insufficient_coins');
+  assert.equal(tooPoorRoom.state.coins, 80);
+
+  const unlockedRoom = unlockOrSelectRoomTheme(init, 'pastel_cloud');
+  assert.equal(unlockedRoom.status, 'unlocked');
+  assert.equal(unlockedRoom.state.coins, 80);
+  assert.equal(unlockedRoom.state.activeRoomTheme, 'pastel_cloud');
+  assert.ok(unlockedRoom.state.unlockedRoomThemes.includes('pastel_cloud'));
+
+  // Selecting an already unlocked theme charges 0 coins
+  const backToClassic = unlockOrSelectRoomTheme(
+    unlockedRoom.state,
+    'classic_cottage'
+  );
+  assert.equal(backToClassic.status, 'selected');
+  assert.equal(backToClassic.state.coins, 80);
+  assert.equal(backToClassic.state.activeRoomTheme, 'classic_cottage');
+
+  // Fun upgrade unlock & toggle
+  const tooPoorFun = unlockOrToggleFunUpgrade(backToClassic.state, 'rainbow_trail');
+  assert.equal(tooPoorFun.status, 'insufficient_coins');
+  assert.equal(tooPoorFun.state.coins, 80);
+
+  const richFun = unlockOrToggleFunUpgrade(
+    { ...backToClassic.state, coins: 200 },
+    'rainbow_trail'
+  );
+  assert.equal(richFun.status, 'unlocked');
+  assert.equal(richFun.state.coins, 40);
+  assert.equal(richFun.state.activeTrail, 'rainbow_trail');
+
+  const toggledOff = unlockOrToggleFunUpgrade(richFun.state, 'rainbow_trail');
+  assert.equal(toggledOff.status, 'toggled_off');
+  assert.equal(toggledOff.state.coins, 40);
+  assert.equal(toggledOff.state.activeTrail, '');
+
+  const toggledOn = unlockOrToggleFunUpgrade(toggledOff.state, 'rainbow_trail');
+  assert.equal(toggledOn.status, 'toggled_on');
+  assert.equal(toggledOn.state.coins, 40);
+  assert.equal(toggledOn.state.activeTrail, 'rainbow_trail');
 });

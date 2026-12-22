@@ -7,6 +7,7 @@ import {
   ROOM_SECTION_THEMES,
   getPetRoomOverlay,
   getRoomSectionTheme,
+  getRoomThemePackVisual,
   resolveCombinedRoomTheme,
 } from './roomThemes';
 
@@ -29,13 +30,13 @@ test('ROOM_SECTION_THEMES defines all 5 sections with distinct interactive props
   }
 });
 
-test('PET_ROOM_OVERLAYS defines distinct motifs, rugs, and accents for all 5 pets including Stage 4 slots', () => {
+test('PET_ROOM_OVERLAYS defines distinct motifs, rugs, and accents for all 5 pets', () => {
   assert.deepEqual(ALL_PET_THEME_IDS, [
     'pip',
     'mochi',
     'biscuit',
-    'mystery_4',
-    'mystery_5',
+    'luma',
+    'puddle',
   ]);
 
   const motifs = new Set<string>();
@@ -57,7 +58,7 @@ test('PET_ROOM_OVERLAYS defines distinct motifs, rugs, and accents for all 5 pet
   assert.equal(floatingStyles.size, 5, 'Each of the 5 pets has a unique floating prop style');
 });
 
-test('getPetRoomOverlay and resolveCombinedRoomTheme fall back safely to pip for unknown pets', () => {
+test('getPetRoomOverlay, resolveCombinedRoomTheme, and getRoomThemePackVisual fall back safely', () => {
   const fallback = getPetRoomOverlay('unknown_pet_xyz');
   assert.equal(fallback.petId, 'pip');
 
@@ -66,7 +67,11 @@ test('getPetRoomOverlay and resolveCombinedRoomTheme fall back safely to pip for
   assert.equal(combined.overlay.petId, 'mochi');
   assert.equal(combined.overlay.posterMotif, 'carrot');
 
-  const nurseryCombined = resolveCombinedRoomTheme('nursery', 'mystery_4');
+  const nurseryCombined = resolveCombinedRoomTheme('nursery', 'luma');
   assert.equal(nurseryCombined.section.id, 'nursery');
   assert.equal(nurseryCombined.overlay.posterMotif, 'star');
+
+  assert.equal(getRoomThemePackVisual('classic_cottage').filterOverlay, 'transparent');
+  assert.notEqual(getRoomThemePackVisual('starlight_palace').filterOverlay, 'transparent');
+  assert.equal(getRoomThemePackVisual('unknown_pack').filterOverlay, 'transparent');
 });

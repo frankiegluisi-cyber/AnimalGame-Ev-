@@ -24,6 +24,13 @@ export const VOICE_MIMIC_CONFIG = {
   minSpeechSamples: 3200,
 } as const;
 
+export function resolveMimicPlaybackRate(petPlaybackRate?: number): number {
+  if (typeof petPlaybackRate !== 'number' || !Number.isFinite(petPlaybackRate)) {
+    return VOICE_MIMIC_CONFIG.playbackRate;
+  }
+  return Math.max(1.15, Math.min(1.58, petPlaybackRate));
+}
+
 // === SIGNAL ANALYSIS ===
 export function computeRms(samples: Float32Array): number {
   if (samples.length === 0) return 0;

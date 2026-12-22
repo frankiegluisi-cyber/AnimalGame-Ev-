@@ -1,8 +1,12 @@
 import React, { useRef, useState } from 'react';
 import {
-  SNACK_CATALOG,
+  getFoodsForPet,
+  getToysForPet,
   type AccessorySlot,
+  type PetId,
   type SnackItem,
+  type SpeciesToyDef,
+  type SpeciesToyId,
 } from '../game/petEngine';
 import type { ActiveMode, DancePadId } from '../game/localCompanion';
 import { soundFx } from '../game/soundFx';
@@ -32,11 +36,7 @@ export interface DressUpDragItem {
   color: string;
 }
 
-export interface SillyToyItem {
-  id: 'bouncy_ball' | 'ring_toss' | 'soft_plushie';
-  name: string;
-  color: string;
-}
+export type SillyToyItem = SpeciesToyDef;
 
 interface ShapeItem {
   id: 'star' | 'heart' | 'circle' | 'moon' | 'diamond' | 'clover';
@@ -57,12 +57,6 @@ const SHAPE_SETS: readonly (readonly ShapeItem[])[] = [
   ],
 ];
 
-const SILLY_TOYS: readonly SillyToyItem[] = [
-  { id: 'bouncy_ball', name: 'Bouncy Ball', color: '#F4715E' },
-  { id: 'ring_toss', name: 'Ring Toss', color: '#2BA89E' },
-  { id: 'soft_plushie', name: 'Soft Plushie', color: '#9D7DE0' },
-];
-
 const DRESSUP_ITEMS: readonly DressUpDragItem[] = [
   { id: 'party_hat', name: 'Party Hat', slot: 'head', color: '#FF6B9D' },
   { id: 'starry_crown', name: 'Crown', slot: 'head', color: '#F5C04B' },
@@ -74,6 +68,9 @@ const DRESSUP_ITEMS: readonly DressUpDragItem[] = [
 
 interface DraggableCareToolsProps {
   activeMode: ActiveMode;
+  activePetId?: PetId;
+  unlockedFunIds?: readonly string[];
+  activeTrail?: string;
   waterOn: boolean;
   smudgesRemaining: number;
   foamCount: number;
@@ -183,6 +180,93 @@ export function FoodArtwork({
       </svg>
     );
   }
+  if (id === 'crunchy_carrot') {
+    return (
+      <svg viewBox="0 0 64 64" className={className} aria-hidden="true">
+        <path d="M22 24 C20 14, 28 11, 32 18 C36 11, 44 14, 42 24" fill="none" stroke="#58C472" strokeWidth="4" strokeLinecap="round" />
+        <path d="M22 22 L42 22 L32 56 Z" fill="#FF8B4C" stroke="#2D231E" strokeWidth="3.2" strokeLinejoin="round" />
+        <path d="M26 30 H37 M28 38 H35" stroke="#D96528" strokeWidth="2.4" strokeLinecap="round" />
+      </svg>
+    );
+  }
+  if (id === 'clover_cookie') {
+    return (
+      <svg viewBox="0 0 64 64" className={className} aria-hidden="true">
+        <circle cx="24" cy="24" r="12" fill="#84DF96" stroke="#2D231E" strokeWidth="3" />
+        <circle cx="40" cy="24" r="12" fill="#84DF96" stroke="#2D231E" strokeWidth="3" />
+        <circle cx="24" cy="40" r="12" fill="#84DF96" stroke="#2D231E" strokeWidth="3" />
+        <circle cx="40" cy="40" r="12" fill="#84DF96" stroke="#2D231E" strokeWidth="3" />
+        <circle cx="32" cy="32" r="10" fill="#A9F0B6" />
+        <circle cx="27" cy="27" r="2" fill="#FFFDF7" />
+        <circle cx="37" cy="36" r="2" fill="#FFE066" />
+      </svg>
+    );
+  }
+  if (id === 'bone_biscuit') {
+    return (
+      <svg viewBox="0 0 64 64" className={className} aria-hidden="true">
+        <circle cx="15" cy="25" r="7" fill="#F5C472" stroke="#2D231E" strokeWidth="3" />
+        <circle cx="15" cy="39" r="7" fill="#F5C472" stroke="#2D231E" strokeWidth="3" />
+        <circle cx="49" cy="25" r="7" fill="#F5C472" stroke="#2D231E" strokeWidth="3" />
+        <circle cx="49" cy="39" r="7" fill="#F5C472" stroke="#2D231E" strokeWidth="3" />
+        <rect x="16" y="25" width="32" height="14" fill="#F5C472" stroke="#2D231E" strokeWidth="3" />
+        <rect x="14" y="27" width="36" height="10" fill="#F5C472" />
+        <circle cx="26" cy="32" r="1.8" fill="#C97E36" />
+        <circle cx="38" cy="32" r="1.8" fill="#C97E36" />
+      </svg>
+    );
+  }
+  if (id === 'pup_cup') {
+    return (
+      <svg viewBox="0 0 64 64" className={className} aria-hidden="true">
+        <path d="M18 32 L22 54 H42 L46 32 Z" fill="#6EC8BE" stroke="#2D231E" strokeWidth="3.2" strokeLinejoin="round" />
+        <path d="M16 32 C16 20, 26 14, 32 14 C38 14, 48 20, 48 32 Z" fill="#FFFDF7" stroke="#2D231E" strokeWidth="3.2" />
+        <circle cx="32" cy="14" r="5" fill="#F5C472" stroke="#2D231E" strokeWidth="2.4" />
+        <circle cx="26" cy="24" r="2" fill="#F4715E" />
+        <circle cx="38" cy="25" r="2" fill="#FFD44A" />
+      </svg>
+    );
+  }
+  if (id === 'star_apple') {
+    return (
+      <svg viewBox="0 0 64 64" className={className} aria-hidden="true">
+        <path d="M32 17 C22 13, 12 21, 14 35 C16 48, 25 53, 32 50 C39 53, 48 48, 50 35 C52 21, 42 13, 32 17 Z" fill="#B589F5" stroke="#2D231E" strokeWidth="3.2" />
+        <path d="M32 17 C32 10, 35 7, 39 7" stroke="#5A3928" strokeWidth="3.5" strokeLinecap="round" fill="none" />
+        <path d="M32 24 L34.5 30 L41 30.8 L36 35 L37.3 41 L32 37.8 L26.7 41 L28 35 L23 30.8 L29.5 30 Z" fill="#FFE066" stroke="#2D231E" strokeWidth="1.8" />
+      </svg>
+    );
+  }
+  if (id === 'rainbow_cupcake') {
+    return (
+      <svg viewBox="0 0 64 64" className={className} aria-hidden="true">
+        <path d="M16 34 L21 54 H43 L48 34 Z" fill="#FFD44A" stroke="#2D231E" strokeWidth="3.2" strokeLinejoin="round" />
+        <path d="M14 34 C14 21, 24 14, 32 14 C40 14, 50 21, 50 34 Z" fill="#C49BFF" stroke="#2D231E" strokeWidth="3.2" />
+        <path d="M18 28 Q32 22 46 28" stroke="#FF85B3" strokeWidth="4" strokeLinecap="round" fill="none" />
+        <circle cx="32" cy="11" r="5" fill="#7CE4F5" stroke="#2D231E" strokeWidth="2.4" />
+      </svg>
+    );
+  }
+  if (id === 'fish_cracker') {
+    return (
+      <svg viewBox="0 0 64 64" className={className} aria-hidden="true">
+        <path d="M12 22 L24 32 L12 42 Z" fill="#F5B83D" stroke="#2D231E" strokeWidth="3" strokeLinejoin="round" />
+        <ellipse cx="36" cy="32" rx="18" ry="13" fill="#F5B83D" stroke="#2D231E" strokeWidth="3.2" />
+        <circle cx="44" cy="29" r="2.6" fill="#2D231E" />
+        <path d="M40 37 Q44 39 48 36" stroke="#2D231E" strokeWidth="2.2" strokeLinecap="round" fill="none" />
+      </svg>
+    );
+  }
+  if (id === 'berry_kelp') {
+    return (
+      <svg viewBox="0 0 64 64" className={className} aria-hidden="true">
+        <path d="M24 52 C18 38, 30 28, 24 14" stroke="#4BA87A" strokeWidth="8" strokeLinecap="round" fill="none" />
+        <path d="M38 52 C32 38, 44 28, 38 14" stroke="#58C472" strokeWidth="8" strokeLinecap="round" fill="none" />
+        <circle cx="23" cy="26" r="5" fill="#FF7EB6" stroke="#2D231E" strokeWidth="2.2" />
+        <circle cx="39" cy="34" r="5" fill="#7CE4F5" stroke="#2D231E" strokeWidth="2.2" />
+        <circle cx="32" cy="18" r="5" fill="#FFD44A" stroke="#2D231E" strokeWidth="2.2" />
+      </svg>
+    );
+  }
   return (
     <svg viewBox="0 0 64 64" className={className} aria-hidden="true">
       <rect x="19" y="18" width="26" height="36" rx="6" fill="#FFFDF7" stroke="#2D231E" strokeWidth="3.2" />
@@ -279,9 +363,60 @@ export function ToySvg({
   id,
   className = 'w-12 h-12 sm:w-14 sm:h-14',
 }: {
-  id: SillyToyItem['id'];
+  id: SpeciesToyId;
   className?: string;
 }) {
+  if (id === 'carrot_rattle') {
+    return (
+      <svg viewBox="0 0 64 64" className={className} aria-hidden="true">
+        <ellipse cx="32" cy="56" rx="15" ry="3.5" fill="#2D231E" opacity="0.15" />
+        <path d="M24 22 C22 13, 28 10, 32 16 C36 10, 42 13, 40 22" fill="none" stroke="#58C472" strokeWidth="4" strokeLinecap="round" />
+        <path d="M23 21 L41 21 L32 52 Z" fill="#FF8B4C" stroke="#2D231E" strokeWidth="3.2" strokeLinejoin="round" />
+        <circle cx="32" cy="30" r="4" fill="#FFD44A" stroke="#2D231E" strokeWidth="2" />
+      </svg>
+    );
+  }
+  if (id === 'squeaky_bone') {
+    return (
+      <svg viewBox="0 0 64 64" className={className} aria-hidden="true">
+        <ellipse cx="32" cy="54" rx="17" ry="3.5" fill="#2D231E" opacity="0.15" />
+        <circle cx="15" cy="24" r="7" fill="#F5C472" stroke="#2D231E" strokeWidth="3" />
+        <circle cx="15" cy="38" r="7" fill="#F5C472" stroke="#2D231E" strokeWidth="3" />
+        <circle cx="49" cy="24" r="7" fill="#F5C472" stroke="#2D231E" strokeWidth="3" />
+        <circle cx="49" cy="38" r="7" fill="#F5C472" stroke="#2D231E" strokeWidth="3" />
+        <rect x="16" y="24" width="32" height="14" fill="#F5C472" stroke="#2D231E" strokeWidth="3" />
+        <rect x="14" y="26" width="36" height="10" fill="#F5C472" />
+        <path d="M28 31 H36" stroke="#FFFFFF" strokeWidth="3" strokeLinecap="round" opacity="0.7" />
+      </svg>
+    );
+  }
+  if (id === 'star_wand_toy') {
+    return (
+      <svg viewBox="0 0 64 64" className={className} aria-hidden="true">
+        <ellipse cx="32" cy="56" rx="14" ry="3.2" fill="#2D231E" opacity="0.14" />
+        <path d="M18 52 L34 28" stroke="#9D7DE0" strokeWidth="6" strokeLinecap="round" />
+        <path d="M18 52 L34 28" stroke="#2D231E" strokeWidth="2.2" strokeLinecap="round" />
+        <path
+          d="M38 8 L42 18 L53 19 L44.5 26 L46.8 36.5 L38 31 L29.2 36.5 L31.5 26 L23 19 L34 18 Z"
+          fill="#FFE066"
+          stroke="#2D231E"
+          strokeWidth="2.8"
+          strokeLinejoin="round"
+        />
+      </svg>
+    );
+  }
+  if (id === 'shell_ball') {
+    return (
+      <svg viewBox="0 0 64 64" className={className} aria-hidden="true">
+        <ellipse cx="32" cy="56" rx="16" ry="3.5" fill="#2D231E" opacity="0.16" />
+        <circle cx="32" cy="31" r="22" fill="#6EDBF0" stroke="#2D231E" strokeWidth="3.2" />
+        <path d="M20 38 C20 22, 44 22, 44 38 Z" fill="#FFB8D4" stroke="#2D231E" strokeWidth="2.4" />
+        <path d="M32 24 V38 M26 26 L30 38 M38 26 L34 38" stroke="#2D231E" strokeWidth="1.8" strokeLinecap="round" />
+        <ellipse cx="22" cy="18" rx="4.5" ry="2.5" transform="rotate(-28 22 18)" fill="#FFFFFF" opacity="0.72" />
+      </svg>
+    );
+  }
   if (id === 'bouncy_ball') {
     return (
       <svg viewBox="0 0 64 64" className={className} aria-hidden="true">
@@ -467,6 +602,9 @@ function DressUpSvg({ id }: { id: DressUpDragItem['id'] }) {
 // === MAIN DRAGGABLE CARE TOOLS COMPONENT ===
 export const DraggableCareTools: React.FC<DraggableCareToolsProps> = ({
   activeMode,
+  activePetId = 'pip',
+  unlockedFunIds = [],
+  activeTrail = '',
   waterOn,
   smudgesRemaining,
   foamCount,
@@ -489,6 +627,13 @@ export const DraggableCareTools: React.FC<DraggableCareToolsProps> = ({
   onUserInteract,
   onDraggingChange,
 }) => {
+  const petFoods = getFoodsForPet(activePetId);
+  const petToys = getToysForPet(activePetId);
+  const hasSparkleTreats = unlockedFunIds.includes('sparkle_treats');
+  const hasDiscoWand = unlockedFunIds.includes('disco_wand');
+  const hasRainbowTrail =
+    activeTrail === 'rainbow_trail' && unlockedFunIds.includes('rainbow_trail');
+
   // Active drag state rendered in fixed viewport overlay for silky 60fps pointer drags
   const [dragging, setDragging] = useState<{
     kind:
@@ -1138,7 +1283,7 @@ export const DraggableCareTools: React.FC<DraggableCareToolsProps> = ({
             aria-label="Drag food to Pip"
             className="flex flex-wrap items-center justify-center max-w-[96vw] gap-1.5 sm:gap-2.5 px-2.5 sm:px-3.5 py-2 rounded-3xl bg-[#FFFDF7]/95 border-[2.5px] border-[#2D231E] shadow-[0_5px_0_rgba(45,35,30,0.22)] animate-pop-in"
           >
-            {SNACK_CATALOG.map((snack) => {
+            {petFoods.map((snack) => {
               const shortLabel =
                 snack.id === 'berry_cupcake'
                   ? 'Cupcake'
@@ -1148,7 +1293,25 @@ export const DraggableCareTools: React.FC<DraggableCareToolsProps> = ({
                       ? 'Apple'
                       : snack.id === 'rainbow_ice_cream'
                         ? 'Ice Cream'
-                        : 'Warm Milk';
+                        : snack.id === 'warm_milk'
+                          ? 'Warm Milk'
+                          : snack.id === 'crunchy_carrot'
+                            ? 'Carrot'
+                            : snack.id === 'clover_cookie'
+                              ? 'Clover'
+                              : snack.id === 'bone_biscuit'
+                                ? 'Bone'
+                                : snack.id === 'pup_cup'
+                                  ? 'Pup Cup'
+                                  : snack.id === 'star_apple'
+                                    ? 'Star Apple'
+                                    : snack.id === 'rainbow_cupcake'
+                                      ? 'Rainbow'
+                                      : snack.id === 'fish_cracker'
+                                        ? 'Fishy'
+                                        : snack.id === 'berry_kelp'
+                                          ? 'Kelp'
+                                          : snack.name;
               const isDragged =
                 dragging?.kind === 'food' && dragging.id === snack.id;
               return (
@@ -1156,7 +1319,7 @@ export const DraggableCareTools: React.FC<DraggableCareToolsProps> = ({
                   key={snack.id}
                   type="button"
                   data-testid={`food-item-${snack.id}`}
-                  aria-label={`Drag ${shortLabel} to Pip`}
+                  aria-label={`Drag ${shortLabel} to pet`}
                   onPointerDown={(e) => handleFoodPointerDown(snack, e)}
                   onPointerMove={handleFoodPointerMove}
                   onPointerUp={(e) => handleFoodPointerUp(snack, e)}
@@ -1164,14 +1327,24 @@ export const DraggableCareTools: React.FC<DraggableCareToolsProps> = ({
                     stopDrag();
                     onFoodHoverChange(false);
                   }}
-                  className={`touch-none select-none flex flex-col items-center justify-center px-2 sm:px-3.5 py-1.5 rounded-2xl border-2 border-[#2D231E] shadow-[0_3px_0_#2D231E] cursor-grab active:cursor-grabbing transition-opacity ${
+                  className={`relative touch-none select-none flex flex-col items-center justify-center px-2 sm:px-3.5 py-1.5 rounded-2xl border-2 border-[#2D231E] shadow-[0_3px_0_#2D231E] cursor-grab active:cursor-grabbing transition-opacity ${
                     snack.id === 'rainbow_ice_cream'
                       ? 'bg-[#FFF0F6] hover:bg-[#FFE3EE]'
-                      : 'bg-[#FAF2E3] hover:bg-[#F5E4C8]'
+                      : hasSparkleTreats
+                        ? 'bg-[#FFF8DF] hover:bg-[#FFEFBD] ring-2 ring-[#FFD44A]/55'
+                        : 'bg-[#FAF2E3] hover:bg-[#F5E4C8]'
                   } ${isDragged ? 'opacity-30' : 'opacity-100'} ${
                     wiggleId === snack.id ? 'animate-snap-wiggle' : ''
                   }`}
                 >
+                  {hasSparkleTreats && (
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute -top-1.5 -right-1 text-[11px] font-black text-[#F5B83D]"
+                    >
+                      ✦
+                    </span>
+                  )}
                   <FoodArtwork id={snack.id} />
                   <span className="font-display text-[11px] sm:text-sm font-bold text-[#2D231E] whitespace-nowrap">
                     {shortLabel}
@@ -1260,10 +1433,22 @@ export const DraggableCareTools: React.FC<DraggableCareToolsProps> = ({
               onPointerMove={handleWandMove}
               onPointerUp={handleWandUp}
               onPointerCancel={stopDrag}
-              className={`touch-none select-none flex flex-col items-center justify-center px-2.5 sm:px-3 py-1.5 rounded-2xl bg-[#F4ECFF] border-[2.5px] border-[#2D231E] shadow-[0_3px_0_#2D231E] cursor-grab active:cursor-grabbing transition-opacity ${
+              className={`relative touch-none select-none flex flex-col items-center justify-center px-2.5 sm:px-3 py-1.5 rounded-2xl border-[2.5px] border-[#2D231E] shadow-[0_3px_0_#2D231E] cursor-grab active:cursor-grabbing transition-opacity ${
+                hasDiscoWand
+                  ? 'bg-gradient-to-br from-[#FFE8F6] via-[#E8F8FF] to-[#FFF6CC] ring-2 ring-[#38B6D8]/70'
+                  : 'bg-[#F4ECFF]'
+              } ${
                 dragging?.kind === 'wand' ? 'opacity-35' : 'opacity-100'
               }`}
             >
+              {hasDiscoWand && (
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute -top-1.5 -right-1 text-[11px] font-black text-[#38B6D8]"
+                >
+                  ✦
+                </span>
+              )}
               <svg viewBox="0 0 48 44" className="w-9 h-8 sm:w-10 sm:h-9" aria-hidden="true">
                 <path d="M10 38 L24 22" stroke="#9D7DE0" strokeWidth="5.5" strokeLinecap="round" />
                 <path d="M10 38 L24 22" stroke="#2D231E" strokeWidth="2" strokeLinecap="round" />
@@ -1273,7 +1458,7 @@ export const DraggableCareTools: React.FC<DraggableCareToolsProps> = ({
                 <circle cx="42" cy="8" r="3" fill="#B8F0FF" stroke="#2D231E" strokeWidth="1.3" />
               </svg>
               <span className="font-display text-[11px] font-bold text-[#2D231E] whitespace-nowrap">
-                Bubbles
+                {hasDiscoWand ? 'Disco Wand' : 'Bubbles'}
               </span>
             </button>
 
@@ -1434,7 +1619,7 @@ export const DraggableCareTools: React.FC<DraggableCareToolsProps> = ({
                 })}
 
               {playTab === 'toys' &&
-                SILLY_TOYS.map((toy) => {
+                petToys.map((toy) => {
                   const isDragged =
                     dragging?.kind === 'toy' && dragging.id === toy.id;
                   const showSparkle = sparklePopId === `toy-${toy.id}`;
@@ -1443,7 +1628,7 @@ export const DraggableCareTools: React.FC<DraggableCareToolsProps> = ({
                       key={toy.id}
                       type="button"
                       data-testid={`toy-drag-${toy.id}`}
-                      aria-label={`Drag ${toy.name} onto Pip`}
+                      aria-label={`Drag ${toy.name} onto pet`}
                       onPointerDown={(e) => handleToyDown(toy, e)}
                       onPointerMove={handleToyMove}
                       onPointerUp={(e) => handleToyUp(toy, e)}
@@ -1662,6 +1847,13 @@ export const DraggableCareTools: React.FC<DraggableCareToolsProps> = ({
             transform: 'translate(-50%, -50%) scale(1.18)',
           }}
         >
+          {hasRainbowTrail && (
+            <div className="pointer-events-none absolute -inset-3 flex items-center justify-center animate-spin">
+              <span className="absolute -top-1 left-2 text-sm text-[#FF7EB6]">✦</span>
+              <span className="absolute top-2 -right-1 text-sm text-[#FFD44A]">★</span>
+              <span className="absolute -bottom-1 left-3 text-sm text-[#38B6D8]">✦</span>
+            </div>
+          )}
           {dragging.kind === 'food' && <FoodArtwork id={dragging.id} />}
           {dragging.kind === 'sponge' && (
             <svg viewBox="0 0 56 44" className="w-16 h-14 drop-shadow-md">

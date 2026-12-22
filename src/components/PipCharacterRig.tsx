@@ -5,6 +5,7 @@ import type {
   PetId,
   RoomScene,
   SnackItem,
+  SpeciesToyId,
 } from '../game/petEngine';
 import type {
   ActiveMode,
@@ -84,6 +85,40 @@ const PET_PALETTES: Record<PetId, PetPalette> = {
     noseHighlight: '#8A6450',
     eyelid: '#F0B65E',
   },
+  luma: {
+    furLight: '#F7EEFF',
+    furMid: '#E3CEFB',
+    furDark: '#C3A3EE',
+    bellyLight: '#FFFFFF',
+    bellyDark: '#F4E8FF',
+    earInnerTop: '#FFD1EC',
+    earInnerBot: '#FF9ED6',
+    foot: '#D4B6F7',
+    footPad: '#FFE8F6',
+    tuft: '#FFB8E2',
+    muzzle: '#FFFDFB',
+    cheek: '#FF96CE',
+    nose: '#9D6EC8',
+    noseHighlight: '#D5B8F5',
+    eyelid: '#E3CEFB',
+  },
+  puddle: {
+    furLight: '#C89B78',
+    furMid: '#A67856',
+    furDark: '#855A3C',
+    bellyLight: '#FFF6E8',
+    bellyDark: '#F3DFC6',
+    earInnerTop: '#F0C7A8',
+    earInnerBot: '#D6A17D',
+    foot: '#956847',
+    footPad: '#FFEBD4',
+    tuft: '#C89B78',
+    muzzle: '#FFF5E4',
+    cheek: '#F79D8A',
+    nose: '#3A261B',
+    noseHighlight: '#8C6A58',
+    eyelid: '#A67856',
+  },
 };
 
 export type EatingBiteStage = 0 | 1 | 2 | 3;
@@ -97,7 +132,7 @@ export interface ActiveEatingFood {
 export type PlayedToyVariant = 'bounce' | 'toss' | 'cuddle';
 
 export interface ActivePlayedToy {
-  id: string;
+  id: SpeciesToyId;
   variant: PlayedToyVariant;
   key: number;
   settled?: boolean;
@@ -1769,6 +1804,42 @@ export const PipCharacterRig: React.FC<PipCharacterRigProps> = ({
                   strokeWidth="4.5"
                   strokeLinejoin="round"
                 />
+              ) : petId === 'luma' ? (
+                <g>
+                  <path
+                    d="M244 278 C288 286, 330 250, 326 206 C322 184, 300 186, 294 206 C288 228, 272 248, 242 256 Z"
+                    fill="#FF9ED6"
+                    stroke="#3A261B"
+                    strokeWidth="4.5"
+                    strokeLinejoin="round"
+                  />
+                  <path
+                    d="M258 266 C292 266, 314 238, 312 204"
+                    fill="none"
+                    stroke="#FFE066"
+                    strokeWidth="6"
+                    strokeLinecap="round"
+                  />
+                  <circle cx="314" cy="198" r="5" fill="#FFF7CC" />
+                </g>
+              ) : petId === 'puddle' ? (
+                <g>
+                  <path
+                    d="M244 282 C292 290, 326 270, 322 242 C318 222, 296 226, 280 242 C266 254, 254 260, 240 260 Z"
+                    fill="url(#furMain)"
+                    stroke="#3A261B"
+                    strokeWidth="4.5"
+                    strokeLinejoin="round"
+                  />
+                  <path
+                    d="M256 272 C286 274, 306 262, 308 248"
+                    fill="none"
+                    stroke="#FFEBD4"
+                    strokeWidth="5"
+                    strokeLinecap="round"
+                    opacity="0.85"
+                  />
+                </g>
               ) : (
                 <>
                   <path
@@ -1945,6 +2016,18 @@ export const PipCharacterRig: React.FC<PipCharacterRigProps> = ({
                     strokeWidth="4.5"
                     strokeLinejoin="round"
                   />
+                ) : petId === 'puddle' ? (
+                  <>
+                    <circle
+                      cx="126"
+                      cy="126"
+                      r="22"
+                      fill="url(#furMain)"
+                      stroke="#3A261B"
+                      strokeWidth="4.5"
+                    />
+                    <circle cx="127" cy="128" r="11" fill="url(#earInner)" />
+                  </>
                 ) : (
                   <>
                     <path
@@ -1986,6 +2069,18 @@ export const PipCharacterRig: React.FC<PipCharacterRigProps> = ({
                     strokeWidth="4.5"
                     strokeLinejoin="round"
                   />
+                ) : petId === 'puddle' ? (
+                  <>
+                    <circle
+                      cx="274"
+                      cy="126"
+                      r="22"
+                      fill="url(#furMain)"
+                      stroke="#3A261B"
+                      strokeWidth="4.5"
+                    />
+                    <circle cx="273" cy="128" r="11" fill="url(#earInner)" />
+                  </>
                 ) : (
                   <>
                     <path
@@ -2012,21 +2107,55 @@ export const PipCharacterRig: React.FC<PipCharacterRigProps> = ({
                 strokeLinejoin="round"
               />
 
-              {/* Forehead Tuft */}
-              <path
-                d="M188 102 Q196 86 206 100 Q214 90 218 104"
-                fill={palette.tuft}
-                stroke="#3A261B"
-                strokeWidth="4"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
+              {/* Forehead Tuft / Unicorn Horn for Luma */}
+              {petId === 'luma' ? (
+                <g>
+                  <path
+                    d="M188 102 L200 44 L212 102 Z"
+                    fill="#FFD44A"
+                    stroke="#3A261B"
+                    strokeWidth="4"
+                    strokeLinejoin="round"
+                  />
+                  <path
+                    d="M193 84 L207 76 M195 68 L205 62"
+                    stroke="#FFF9D6"
+                    strokeWidth="3"
+                    strokeLinecap="round"
+                  />
+                  <path
+                    d="M174 106 Q188 90 200 104 Q212 90 226 106"
+                    fill="#FF9ED6"
+                    stroke="#3A261B"
+                    strokeWidth="3.5"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </g>
+              ) : (
+                <path
+                  d="M188 102 Q196 86 206 100 Q214 90 218 104"
+                  fill={palette.tuft}
+                  stroke="#3A261B"
+                  strokeWidth="4"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              )}
 
               {/* Soft Cream Cheek / Muzzle Mask */}
               <path
                 d="M126 190 C138 172, 166 172, 200 176 C234 172, 262 172, 274 190 C266 218, 238 230, 200 230 C162 230, 134 218, 126 190 Z"
                 fill={palette.muzzle}
               />
+
+              {/* Cute Otter Whiskers for Puddle */}
+              {petId === 'puddle' && (
+                <g stroke="#3A261B" strokeWidth="2.4" strokeLinecap="round" opacity="0.65">
+                  <path d="M138 196 L156 194 M136 204 L156 201" />
+                  <path d="M262 196 L244 194 M264 204 L244 201" />
+                </g>
+              )}
 
               {/* Cute Puppy Eye Spot for Biscuit */}
               {petId === 'biscuit' && (

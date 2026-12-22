@@ -60,7 +60,7 @@ export interface WardrobeItem {
   accentColor: string;
 }
 
-export type PetId = 'pip' | 'mochi' | 'biscuit';
+export type PetId = 'pip' | 'mochi' | 'biscuit' | 'luma' | 'puddle';
 
 export interface MysteryPetDef {
   id: PetId;
@@ -114,6 +114,180 @@ export const MYSTERY_PET_CATALOG: readonly MysteryPetDef[] = [
     eggSpot: '#DF9C4A',
     accentColor: '#DF9C4A',
   },
+  {
+    id: 'luma',
+    name: 'Luma',
+    species: 'Unicorn',
+    eggLabel: 'Mystery Egg #3',
+    cost: 350,
+    tagline: 'Starry magical unicorn',
+    greeting:
+      'Sparkle-neigh! I am Luma the Unicorn! Let us make rainbow magic together!',
+    eggPrimary: '#E3D4FF',
+    eggSpot: '#FFD44A',
+    accentColor: '#8B72D6',
+  },
+  {
+    id: 'puddle',
+    name: 'Puddle',
+    species: 'Otter',
+    eggLabel: 'Mystery Egg #4',
+    cost: 450,
+    tagline: 'Splashy river otter',
+    greeting:
+      'Splish-splash! I am Puddle the Otter! Ready for giggles and bubbles?',
+    eggPrimary: '#BCEEF6',
+    eggSpot: '#F4977C',
+    accentColor: '#38B6D8',
+  },
+] as const;
+
+export interface PetVoiceProfile {
+  petId: PetId;
+  pitchOffset: number;
+  rateOffset: number;
+  mimicPlaybackRate: number;
+  geminiVoiceName: string;
+}
+
+export const PET_VOICE_PROFILES: Record<PetId, PetVoiceProfile> = {
+  pip: {
+    petId: 'pip',
+    pitchOffset: 0.0,
+    rateOffset: 0.0,
+    mimicPlaybackRate: 1.38,
+    geminiVoiceName: 'Puck',
+  },
+  mochi: {
+    petId: 'mochi',
+    pitchOffset: 0.1,
+    rateOffset: 0.03,
+    mimicPlaybackRate: 1.46,
+    geminiVoiceName: 'Leda',
+  },
+  biscuit: {
+    petId: 'biscuit',
+    pitchOffset: -0.08,
+    rateOffset: -0.02,
+    mimicPlaybackRate: 1.28,
+    geminiVoiceName: 'Fenrir',
+  },
+  luma: {
+    petId: 'luma',
+    pitchOffset: 0.06,
+    rateOffset: -0.04,
+    mimicPlaybackRate: 1.42,
+    geminiVoiceName: 'Zephyr',
+  },
+  puddle: {
+    petId: 'puddle',
+    pitchOffset: -0.03,
+    rateOffset: 0.05,
+    mimicPlaybackRate: 1.33,
+    geminiVoiceName: 'Aoede',
+  },
+};
+
+export function getPetVoiceProfile(petId?: string): PetVoiceProfile {
+  if (petId && petId in PET_VOICE_PROFILES) {
+    return PET_VOICE_PROFILES[petId as PetId];
+  }
+  return PET_VOICE_PROFILES.pip;
+}
+
+export type SpeciesToyId =
+  | 'bouncy_ball'
+  | 'ring_toss'
+  | 'soft_plushie'
+  | 'carrot_rattle'
+  | 'squeaky_bone'
+  | 'star_wand_toy'
+  | 'shell_ball';
+
+export interface SpeciesToyDef {
+  id: SpeciesToyId;
+  name: string;
+  color: string;
+  variant: 'bounce' | 'toss' | 'cuddle';
+}
+
+export type RoomThemePackId =
+  | 'classic_cottage'
+  | 'pastel_cloud'
+  | 'rainbow_meadow'
+  | 'starlight_palace';
+
+export interface RoomThemePackDef {
+  id: RoomThemePackId;
+  label: string;
+  tagline: string;
+  cost: number;
+  accent: string;
+}
+
+export const ROOM_THEME_CATALOG: readonly RoomThemePackDef[] = [
+  {
+    id: 'classic_cottage',
+    label: 'Cozy Cottage',
+    tagline: 'Warm storybook home',
+    cost: 0,
+    accent: '#F59656',
+  },
+  {
+    id: 'pastel_cloud',
+    label: 'Cloud Castle',
+    tagline: 'Dreamy pastel skies',
+    cost: 120,
+    accent: '#F48A9E',
+  },
+  {
+    id: 'rainbow_meadow',
+    label: 'Rainbow Meadow',
+    tagline: 'Sunny pastel blooms',
+    cost: 180,
+    accent: '#58C472',
+  },
+  {
+    id: 'starlight_palace',
+    label: 'Starlight Palace',
+    tagline: 'Twinkling golden glow',
+    cost: 220,
+    accent: '#8B72D6',
+  },
+] as const;
+
+export type FunUpgradeId = 'sparkle_treats' | 'disco_wand' | 'rainbow_trail';
+
+export interface FunUpgradeDef {
+  id: FunUpgradeId;
+  label: string;
+  tagline: string;
+  cost: number;
+  accent: string;
+}
+
+export const FUN_SHOP_CATALOG: readonly FunUpgradeDef[] = [
+  {
+    id: 'sparkle_treats',
+    label: 'Sparkle Treats',
+    tagline: 'Glittering yummy snacks',
+    cost: 90,
+    accent: '#F5B83D',
+  },
+  {
+    id: 'disco_wand',
+    label: 'Disco Bubble Wand',
+    tagline: 'Rainbow bath bubbles',
+    cost: 140,
+    accent: '#38B6D8',
+  },
+  {
+    id: 'rainbow_trail',
+    label: 'Drag-Trail Sparkles',
+    tagline: 'Starry magic drag trail',
+    cost: 160,
+    accent: '#FF7EB6',
+  },
 ] as const;
 
 export interface PetSaveState {
@@ -124,6 +298,10 @@ export interface PetSaveState {
   equippedAccessories: Partial<Record<AccessorySlot, string>>;
   unlockedPetIds: string[];
   activePetId: string;
+  unlockedRoomThemes: string[];
+  activeRoomTheme: string;
+  unlockedTrails: string[];
+  activeTrail: string;
   totalInteractions: number;
   lastSavedAt: number;
 }
@@ -203,6 +381,131 @@ export const SNACK_CATALOG: readonly SnackItem[] = [
     accentColor: '#FF7EB6',
   },
 ] as const;
+
+export const UNIVERSAL_SNACKS: readonly SnackItem[] = [
+  SNACK_CATALOG[2], // rainbow_apple
+  SNACK_CATALOG[3], // warm_milk
+  SNACK_CATALOG[4], // rainbow_ice_cream
+] as const;
+
+export const SPECIES_FAVORITE_SNACKS: Record<PetId, readonly SnackItem[]> = {
+  pip: [SNACK_CATALOG[0], SNACK_CATALOG[1]],
+  mochi: [
+    {
+      id: 'crunchy_carrot',
+      name: 'Crunchy Carrot',
+      hungerBoost: 26,
+      happinessBoost: 12,
+      cost: 0,
+      accentColor: '#FF8B4C',
+    },
+    {
+      id: 'clover_cookie',
+      name: 'Clover Cookie',
+      hungerBoost: 24,
+      happinessBoost: 14,
+      cost: 0,
+      accentColor: '#58C472',
+    },
+  ],
+  biscuit: [
+    {
+      id: 'bone_biscuit',
+      name: 'Bone Biscuit',
+      hungerBoost: 28,
+      happinessBoost: 12,
+      cost: 0,
+      accentColor: '#DF9C4A',
+    },
+    {
+      id: 'pup_cup',
+      name: 'Pup Cup',
+      hungerBoost: 22,
+      happinessBoost: 15,
+      cost: 0,
+      accentColor: '#F5C472',
+    },
+  ],
+  luma: [
+    {
+      id: 'star_apple',
+      name: 'Star Apple',
+      hungerBoost: 25,
+      happinessBoost: 14,
+      cost: 0,
+      accentColor: '#8B72D6',
+    },
+    {
+      id: 'rainbow_cupcake',
+      name: 'Rainbow Cupcake',
+      hungerBoost: 26,
+      happinessBoost: 16,
+      cost: 0,
+      accentColor: '#FF7EB6',
+    },
+  ],
+  puddle: [
+    {
+      id: 'fish_cracker',
+      name: 'Fish Cracker',
+      hungerBoost: 26,
+      happinessBoost: 13,
+      cost: 0,
+      accentColor: '#38B6D8',
+    },
+    {
+      id: 'berry_kelp',
+      name: 'Berry Kelp',
+      hungerBoost: 24,
+      happinessBoost: 14,
+      cost: 0,
+      accentColor: '#4BA87A',
+    },
+  ],
+};
+
+export function getFoodsForPet(petId?: string): readonly SnackItem[] {
+  const favorites =
+    petId && petId in SPECIES_FAVORITE_SNACKS
+      ? SPECIES_FAVORITE_SNACKS[petId as PetId]
+      : SPECIES_FAVORITE_SNACKS.pip;
+  return [...favorites, ...UNIVERSAL_SNACKS];
+}
+
+export const PET_TOY_LOADOUTS: Record<PetId, readonly SpeciesToyDef[]> = {
+  pip: [
+    { id: 'bouncy_ball', name: 'Bouncy Ball', color: '#F4715E', variant: 'bounce' },
+    { id: 'ring_toss', name: 'Ring Toss', color: '#2BA89E', variant: 'toss' },
+    { id: 'soft_plushie', name: 'Soft Plushie', color: '#9D7DE0', variant: 'cuddle' },
+  ],
+  mochi: [
+    { id: 'carrot_rattle', name: 'Carrot Rattle', color: '#FF8B4C', variant: 'toss' },
+    { id: 'bouncy_ball', name: 'Bouncy Ball', color: '#F4715E', variant: 'bounce' },
+    { id: 'soft_plushie', name: 'Soft Plushie', color: '#9D7DE0', variant: 'cuddle' },
+  ],
+  biscuit: [
+    { id: 'squeaky_bone', name: 'Squeaky Bone', color: '#DF9C4A', variant: 'bounce' },
+    { id: 'ring_toss', name: 'Ring Toss', color: '#2BA89E', variant: 'toss' },
+    { id: 'soft_plushie', name: 'Soft Plushie', color: '#9D7DE0', variant: 'cuddle' },
+  ],
+  luma: [
+    { id: 'star_wand_toy', name: 'Star Wand', color: '#8B72D6', variant: 'toss' },
+    { id: 'bouncy_ball', name: 'Bouncy Ball', color: '#F4715E', variant: 'bounce' },
+    { id: 'soft_plushie', name: 'Soft Plushie', color: '#9D7DE0', variant: 'cuddle' },
+  ],
+  puddle: [
+    { id: 'shell_ball', name: 'Shell Ball', color: '#38B6D8', variant: 'bounce' },
+    { id: 'ring_toss', name: 'Ring Toss', color: '#2BA89E', variant: 'toss' },
+    { id: 'soft_plushie', name: 'Soft Plushie', color: '#9D7DE0', variant: 'cuddle' },
+  ],
+};
+
+export function getToysForPet(petId?: string): readonly SpeciesToyDef[] {
+  if (petId && petId in PET_TOY_LOADOUTS) {
+    return PET_TOY_LOADOUTS[petId as PetId];
+  }
+  return PET_TOY_LOADOUTS.pip;
+}
 
 export const WARDROBE_CATALOG: readonly WardrobeItem[] = [
   {
@@ -332,12 +635,22 @@ export function createInitialSaveState(now = Date.now()): PetSaveState {
     equippedAccessories: {},
     unlockedPetIds: ['pip'],
     activePetId: 'pip',
+    unlockedRoomThemes: ['classic_cottage'],
+    activeRoomTheme: 'classic_cottage',
+    unlockedTrails: [],
+    activeTrail: '',
     totalInteractions: 0,
     lastSavedAt: now,
   };
 }
 
 const VALID_PET_IDS = new Set<string>(MYSTERY_PET_CATALOG.map((p) => p.id));
+const VALID_ROOM_THEME_IDS = new Set<string>(
+  ROOM_THEME_CATALOG.map((t) => t.id)
+);
+const VALID_FUN_UPGRADE_IDS = new Set<string>(
+  FUN_SHOP_CATALOG.map((f) => f.id)
+);
 
 /**
  * Safely migrates legacy or partial localStorage saves without wiping coins or progress.
@@ -365,6 +678,36 @@ export function migratePetSaveState(
       ? parsed.activePetId
       : 'pip';
 
+  const unlockedThemesSet = new Set<string>(['classic_cottage']);
+  if (Array.isArray(parsed.unlockedRoomThemes)) {
+    for (const id of parsed.unlockedRoomThemes) {
+      if (typeof id === 'string' && VALID_ROOM_THEME_IDS.has(id)) {
+        unlockedThemesSet.add(id);
+      }
+    }
+  }
+  const unlockedRoomThemes = Array.from(unlockedThemesSet);
+  const activeRoomTheme =
+    typeof parsed.activeRoomTheme === 'string' &&
+    unlockedThemesSet.has(parsed.activeRoomTheme)
+      ? parsed.activeRoomTheme
+      : 'classic_cottage';
+
+  const unlockedTrailsSet = new Set<string>();
+  if (Array.isArray(parsed.unlockedTrails)) {
+    for (const id of parsed.unlockedTrails) {
+      if (typeof id === 'string' && VALID_FUN_UPGRADE_IDS.has(id)) {
+        unlockedTrailsSet.add(id);
+      }
+    }
+  }
+  const unlockedTrails = Array.from(unlockedTrailsSet);
+  const activeTrail =
+    typeof parsed.activeTrail === 'string' &&
+    unlockedTrailsSet.has(parsed.activeTrail)
+      ? parsed.activeTrail
+      : '';
+
   return {
     petName: sanitizePetName(
       typeof parsed.petName === 'string' ? parsed.petName : base.petName
@@ -390,6 +733,10 @@ export function migratePetSaveState(
         : {},
     unlockedPetIds,
     activePetId,
+    unlockedRoomThemes,
+    activeRoomTheme,
+    unlockedTrails,
+    activeTrail,
     totalInteractions:
       typeof parsed.totalInteractions === 'number' &&
       Number.isFinite(parsed.totalInteractions)
@@ -842,6 +1189,114 @@ export function selectActivePet(
     },
     pet,
     status: 'selected',
+  };
+}
+
+export function unlockOrSelectRoomTheme(
+  state: PetSaveState,
+  themeId: string
+): {
+  state: PetSaveState;
+  theme?: RoomThemePackDef;
+  status: 'unlocked' | 'selected' | 'insufficient_coins' | 'not_found';
+} {
+  const theme = ROOM_THEME_CATALOG.find((t) => t.id === themeId);
+  if (!theme) {
+    return { state, status: 'not_found' };
+  }
+
+  const unlockedSet = new Set(
+    Array.isArray(state.unlockedRoomThemes) &&
+      state.unlockedRoomThemes.length > 0
+      ? state.unlockedRoomThemes
+      : ['classic_cottage']
+  );
+  unlockedSet.add('classic_cottage');
+
+  if (unlockedSet.has(theme.id)) {
+    return {
+      state: {
+        ...state,
+        unlockedRoomThemes: Array.from(unlockedSet),
+        activeRoomTheme: theme.id,
+      },
+      theme,
+      status: 'selected',
+    };
+  }
+
+  if (state.coins < theme.cost) {
+    return { state, theme, status: 'insufficient_coins' };
+  }
+
+  unlockedSet.add(theme.id);
+  return {
+    state: {
+      ...state,
+      coins: state.coins - theme.cost,
+      unlockedRoomThemes: Array.from(unlockedSet),
+      activeRoomTheme: theme.id,
+    },
+    theme,
+    status: 'unlocked',
+  };
+}
+
+export function unlockOrToggleFunUpgrade(
+  state: PetSaveState,
+  upgradeId: string
+): {
+  state: PetSaveState;
+  upgrade?: FunUpgradeDef;
+  status: 'unlocked' | 'toggled_on' | 'toggled_off' | 'insufficient_coins' | 'not_found';
+} {
+  const upgrade = FUN_SHOP_CATALOG.find((f) => f.id === upgradeId);
+  if (!upgrade) {
+    return { state, status: 'not_found' };
+  }
+
+  const unlockedSet = new Set(
+    Array.isArray(state.unlockedTrails) ? state.unlockedTrails : []
+  );
+
+  if (unlockedSet.has(upgrade.id)) {
+    if (upgrade.id === 'rainbow_trail') {
+      const turningOff = state.activeTrail === upgrade.id;
+      return {
+        state: {
+          ...state,
+          unlockedTrails: Array.from(unlockedSet),
+          activeTrail: turningOff ? '' : upgrade.id,
+        },
+        upgrade,
+        status: turningOff ? 'toggled_off' : 'toggled_on',
+      };
+    }
+    return {
+      state: {
+        ...state,
+        unlockedTrails: Array.from(unlockedSet),
+      },
+      upgrade,
+      status: 'toggled_on',
+    };
+  }
+
+  if (state.coins < upgrade.cost) {
+    return { state, upgrade, status: 'insufficient_coins' };
+  }
+
+  unlockedSet.add(upgrade.id);
+  return {
+    state: {
+      ...state,
+      coins: state.coins - upgrade.cost,
+      unlockedTrails: Array.from(unlockedSet),
+      activeTrail:
+        upgrade.id === 'rainbow_trail' ? upgrade.id : state.activeTrail,
+    },
+    upgrade,
+    status: 'unlocked',
   };
 }
 

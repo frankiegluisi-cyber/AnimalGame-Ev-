@@ -482,45 +482,60 @@ export function selectBestWarmEnglishVoice(
  */
 export function computeExpressiveProsody(
   mood: SpeechMood | PetEmotion = 'happy',
-  rng: () => number = Math.random
+  rng: () => number = Math.random,
+  voiceProfile?: { pitchOffset?: number; rateOffset?: number }
 ): SpeechProsody {
   const jitter = (amplitude: number) => {
     const unit = Math.max(0, Math.min(1, rng())) * 2 - 1; // -1..+1
     return unit * amplitude;
   };
   const round3 = (n: number) => Math.round(n * 1000) / 1000;
+  const clamp = (n: number, min: number, max: number) =>
+    Math.max(min, Math.min(max, n));
+  const pitchOffset = voiceProfile?.pitchOffset ?? 0;
+  const rateOffset = voiceProfile?.rateOffset ?? 0;
 
+  let base: SpeechProsody;
   switch (mood) {
     case 'excited':
     case 'celebrate':
     case 'giggle':
-      return {
-        pitch: round3(1.25 + jitter(0.03)), // 1.22–1.28
-        rate: round3(1.025 + jitter(0.025)), // 1.00–1.05
+      base = {
+        pitch: 1.25 + jitter(0.03), // 1.22–1.28
+        rate: 1.025 + jitter(0.025), // 1.00–1.05
       };
+      break;
     case 'yummy':
     case 'silly':
     case 'hungry':
-      return {
-        pitch: round3(1.2 + jitter(0.03)), // 1.17–1.23 (within 1.16–1.24)
-        rate: round3(0.95 + jitter(0.03)), // 0.92–0.98
+      base = {
+        pitch: 1.2 + jitter(0.03), // 1.17–1.23 (within 1.16–1.24)
+        rate: 0.95 + jitter(0.03), // 0.92–0.98
       };
+      break;
     case 'gentle':
     case 'cozy':
     case 'curious':
     case 'sleepy':
-      return {
-        pitch: round3(1.075 + jitter(0.025)), // 1.05–1.10
-        rate: round3(0.905 + jitter(0.025)), // 0.88–0.93
+      base = {
+        pitch: 1.075 + jitter(0.025), // 1.05–1.10
+        rate: 0.905 + jitter(0.025), // 0.88–0.93
       };
+      break;
     case 'happy':
     case 'playful':
     default:
-      return {
-        pitch: round3(1.15 + jitter(0.03)), // 1.12–1.18
-        rate: round3(0.975 + jitter(0.025)), // 0.95–1.00
+      base = {
+        pitch: 1.15 + jitter(0.03), // 1.12–1.18
+        rate: 0.975 + jitter(0.025), // 0.95–1.00
       };
+      break;
   }
+
+  return {
+    pitch: round3(clamp(base.pitch + pitchOffset, 0.85, 1.55)),
+    rate: round3(clamp(base.rate + rateOffset, 0.8, 1.18)),
+  };
 }
 
 /**

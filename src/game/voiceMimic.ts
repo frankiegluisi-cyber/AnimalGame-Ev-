@@ -2,6 +2,7 @@ import {
   computeRms,
   extractTrimmedPcm,
   mergePcmChunks,
+  resolveMimicPlaybackRate,
   VOICE_MIMIC_CONFIG,
 } from './voiceMimicUtils';
 
@@ -63,6 +64,11 @@ export class VoiceMimicEngine {
   private mediaStream: MediaStream | null = null;
   private sourceNode: MediaStreamAudioSourceNode | null = null;
   private workletNode: AudioWorkletNode | null = null;
+  private playbackRate: number = VOICE_MIMIC_CONFIG.playbackRate;
+
+  public setPlaybackRate(rate?: number): void {
+    this.playbackRate = resolveMimicPlaybackRate(rate);
+  }
   private fallbackProcessor: ScriptProcessorNode | null = null;
   private silentGainNode: GainNode | null = null;
   private playbackSource: AudioBufferSourceNode | null = null;
@@ -451,7 +457,7 @@ export class VoiceMimicEngine {
 
     const source = ctx.createBufferSource();
     source.buffer = buffer;
-    source.playbackRate.value = VOICE_MIMIC_CONFIG.playbackRate;
+    source.playbackRate.value = this.playbackRate;
 
     // Gentle brightness + warmth filter so high-pitched pet voice sounds crisp and cute
     const presenceFilter = ctx.createBiquadFilter();
@@ -483,7 +489,7 @@ export class VoiceMimicEngine {
 
     // Guaranteed auto-reset watchdog based on exact pitch-shifted playback duration
     const expectedMs = Math.ceil(
-      (buffer.duration / VOICE_MIMIC_CONFIG.playbackRate) * 1000
+      (buffer.duration / this.playbackRate) * 1000
     );
     this.playbackTimer = window.setTimeout(
       handleFinish,

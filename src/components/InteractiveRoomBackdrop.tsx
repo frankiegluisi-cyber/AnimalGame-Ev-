@@ -3,6 +3,7 @@ import type { RoomScene } from '../game/petEngine';
 import type { CompanionCue } from '../game/localCompanion';
 import { soundFx } from '../game/soundFx';
 import {
+  getRoomThemePackVisual,
   resolveCombinedRoomTheme,
   type FloatingPropStyle,
   type PosterMotif,
@@ -15,6 +16,7 @@ import nightRoomWebp from '../assets/images/pip_night_room.webp';
 export interface InteractiveRoomBackdropProps {
   room: RoomScene;
   petId: string;
+  activeRoomTheme?: string;
   bedtimeMode: boolean;
   waterOn?: boolean;
   starGlowActive?: boolean;
@@ -137,6 +139,7 @@ function FloatingMotifGlyph({ style, accent }: { style: FloatingPropStyle; accen
 export const InteractiveRoomBackdrop: React.FC<InteractiveRoomBackdropProps> = ({
   room,
   petId,
+  activeRoomTheme = 'classic_cottage',
   bedtimeMode,
   waterOn = false,
   starGlowActive = false,
@@ -146,6 +149,7 @@ export const InteractiveRoomBackdrop: React.FC<InteractiveRoomBackdropProps> = (
   onPropReact,
 }) => {
   const { section, overlay } = resolveCombinedRoomTheme(room, petId);
+  const themePackVisual = getRoomThemePackVisual(activeRoomTheme);
   const [imageErrorMap, setImageErrorMap] = useState<Record<string, boolean>>({});
   const [fairyLightsOn, setFairyLightsOn] = useState(true);
   const [nightLightOn, setNightLightOn] = useState(true);
@@ -179,9 +183,17 @@ export const InteractiveRoomBackdrop: React.FC<InteractiveRoomBackdropProps> = (
       data-testid="interactive-room-backdrop"
       data-room-scene={room}
       data-pet-theme={overlay.petId}
+      data-room-pack={activeRoomTheme}
       className="absolute inset-0 z-0 overflow-hidden select-none"
       style={{ background: section.fallbackGradient }}
     >
+      {themePackVisual.filterOverlay !== 'transparent' && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 z-1"
+          style={{ background: themePackVisual.filterOverlay }}
+        />
+      )}
       {/* 1. Base Room Artwork (Optimized WebP or Layered Storybook Kitchen/Nursery SVG) */}
       {webpSrc && !imageErrorMap[room] ? (
         <img

@@ -8,14 +8,14 @@ export const ALL_ROOM_SCENES: readonly RoomScene[] = [
   'nursery',
 ] as const;
 
-export type RoomPetThemeId = PetId | 'mystery_4' | 'mystery_5';
+export type RoomPetThemeId = PetId;
 
 export const ALL_PET_THEME_IDS: readonly RoomPetThemeId[] = [
   'pip',
   'mochi',
   'biscuit',
-  'mystery_4',
-  'mystery_5',
+  'luma',
+  'puddle',
 ] as const;
 
 export type PosterMotif = 'acorn' | 'carrot' | 'paw' | 'star' | 'rainbow';
@@ -142,9 +142,8 @@ export const PET_ROOM_OVERLAYS: Record<RoomPetThemeId, PetRoomOverlayTheme> = {
     rugSecondary: '#E7F6F4',
     floatingPropStyle: 'heart',
   },
-  // Clean typed slots ready for Stage 4 Mystery Animals #4 and #5
-  mystery_4: {
-    petId: 'mystery_4',
+  luma: {
+    petId: 'luma',
     wallHueTint: 'rgba(139, 114, 214, 0.10)',
     trimAccent: '#8B72D6',
     secondaryAccent: '#FFE066',
@@ -154,8 +153,8 @@ export const PET_ROOM_OVERLAYS: Record<RoomPetThemeId, PetRoomOverlayTheme> = {
     rugSecondary: '#FFF7CC',
     floatingPropStyle: 'moon',
   },
-  mystery_5: {
-    petId: 'mystery_5',
+  puddle: {
+    petId: 'puddle',
     wallHueTint: 'rgba(83, 210, 220, 0.10)',
     trimAccent: '#38B6D8',
     secondaryAccent: '#FF9ED2',
@@ -166,6 +165,47 @@ export const PET_ROOM_OVERLAYS: Record<RoomPetThemeId, PetRoomOverlayTheme> = {
     floatingPropStyle: 'bubble',
   },
 };
+
+export interface RoomThemePackVisual {
+  filterOverlay: string;
+  bannerTint: string;
+  sparkleColor: string;
+}
+
+const ROOM_THEME_PACK_VISUALS: Record<string, RoomThemePackVisual> = {
+  classic_cottage: {
+    filterOverlay: 'transparent',
+    bannerTint: 'rgba(255, 248, 225, 0)',
+    sparkleColor: '#FFD44A',
+  },
+  pastel_cloud: {
+    filterOverlay:
+      'linear-gradient(180deg, rgba(255,214,232,0.22) 0%, rgba(226,242,255,0.16) 100%)',
+    bannerTint: 'rgba(244, 138, 158, 0.14)',
+    sparkleColor: '#FFB5C5',
+  },
+  rainbow_meadow: {
+    filterOverlay:
+      'linear-gradient(135deg, rgba(255,236,179,0.2) 0%, rgba(168,238,196,0.2) 50%, rgba(180,232,255,0.2) 100%)',
+    bannerTint: 'rgba(88, 196, 114, 0.14)',
+    sparkleColor: '#58C472',
+  },
+  starlight_palace: {
+    filterOverlay:
+      'radial-gradient(circle at 50% 20%, rgba(255,230,130,0.22) 0%, rgba(139,114,214,0.2) 100%)',
+    bannerTint: 'rgba(139, 114, 214, 0.16)',
+    sparkleColor: '#FFE066',
+  },
+};
+
+export function getRoomThemePackVisual(
+  activeRoomTheme?: string
+): RoomThemePackVisual {
+  if (activeRoomTheme && activeRoomTheme in ROOM_THEME_PACK_VISUALS) {
+    return ROOM_THEME_PACK_VISUALS[activeRoomTheme];
+  }
+  return ROOM_THEME_PACK_VISUALS.classic_cottage;
+}
 
 export function getRoomSectionTheme(room: RoomScene): RoomSectionTheme {
   return ROOM_SECTION_THEMES[room] ?? ROOM_SECTION_THEMES.living;
