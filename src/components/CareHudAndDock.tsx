@@ -1,7 +1,26 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Pencil, ShoppingBag, X } from 'lucide-react';
+import {
+  Maximize2,
+  Minimize2,
+  Moon,
+  Pencil,
+  Settings,
+  ShoppingBag,
+  Sun,
+  X,
+} from 'lucide-react';
 import { getNextLockedPetTarget, type CareMeters } from '../game/petEngine';
 import type { ActiveMode } from '../game/localCompanion';
+import {
+  PARENT_SETTINGS_HOLD_MS,
+  cancelPressHold,
+  createIdlePressHold,
+  evaluatePressHold,
+  getFullscreenElement,
+  isFullscreenSupported,
+  startPressHold,
+  toggleDocumentFullscreen,
+} from '../game/phase6Helpers';
 import {
   EnergyIcon,
   GamepadHudIcon,
@@ -25,6 +44,7 @@ interface CareHudAndDockProps {
   activeMode: ActiveMode;
   shimmerMode?: ActiveMode | null;
   muted: boolean;
+  bedtimeMode?: boolean;
   speechText: string;
   voiceStatus: VoiceStatus;
   voiceNotice?: string | null;
@@ -32,8 +52,10 @@ interface CareHudAndDockProps {
   tickleProgress?: number;
   onSelectMode: (mode: ActiveMode) => void;
   onToggleMute: () => void;
+  onToggleBedtime?: () => void;
   onToggleParrotEcho?: () => void;
   onOpenShop?: () => void;
+  onOpenParentControls?: () => void;
   onParentExitHoldComplete: () => void;
   onOpenRename: () => void;
   children?: React.ReactNode;
@@ -234,6 +256,7 @@ export const CareHudAndDock: React.FC<CareHudAndDockProps> = ({
   activeMode,
   shimmerMode = null,
   muted,
+  bedtimeMode = false,
   speechText,
   voiceStatus,
   voiceNotice,
@@ -241,8 +264,10 @@ export const CareHudAndDock: React.FC<CareHudAndDockProps> = ({
   tickleProgress = 0,
   onSelectMode,
   onToggleMute,
+  onToggleBedtime,
   onToggleParrotEcho,
   onOpenShop,
+  onOpenParentControls,
   onParentExitHoldComplete,
   onOpenRename,
   children,
@@ -253,10 +278,34 @@ export const CareHudAndDock: React.FC<CareHudAndDockProps> = ({
   const [coinBump, setCoinBump] = useState(false);
   const prevCoinsRef = useRef(coins);
 
+  // Fullscreen state (gracefully hidden if unsupported)
+  const [fullscreenSupported] = useState(() => isFullscreenSupported());
+  const [isFullscreen, setIsFullscreen] = useState(() =>
+    Boolean(getFullscreenElement())
+  );
+
+  // Parent / Dev Controls 5,000 ms press-and-hold state
+  const [parentHoldProgress, setParentHoldProgress] = useState(0);
+  const parentHoldStateRef = useRef(createIdlePressHold());
+  const parentHoldRafRef = useRef<number | null>(null);
+
   const holdStartRef = useRef<number | null>(null);
   const holdRafRef = useRef<number | null>(null);
   const holdTriggeredRef = useRef(false);
   const hintTimeoutRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const syncFullscreen = () => {
+      setIsFullscreen(Boolean(getFullscreenElement()));
+    };
+    document.addEventListener('fullscreenchange', syncFullscreen);
+    document.addEventListener('webkitfullscreenchange', syncFullscreen);
+    return () => {
+      document.removeEventListener('fullscreenchange', syncFullscreen);
+      document.removeEventListener('webkitfullscreenchange', syncFullscreen);
+    };
+  }, []);
 
   useEffect(() => {
     if (coins > prevCoinsRef.current) {
@@ -267,6 +316,55 @@ export const CareHudAndDock: React.FC<CareHudAndDockProps> = ({
     }
     prevCoinsRef.current = coins;
   }, [coins]);
+
+  const cancelParentHold = () => {
+    if (parentHoldRafRef.current !== null) {
+      cancelAnimationFrame(parentHoldRafRef.current);
+      parentHoldRafRef.current = null;
+    }
+    parentHoldStateRef.current = cancelPressHold();
+    setParentHoldProgress(0);
+  };
+
+  const startParentHold = () => {
+    cancelParentHold();
+    parentHoldStateRef.current = startPressHold(performance.now());
+
+    const step = (now: number) => {
+      const res = evaluatePressHold(
+        parentHoldStateRef.current,
+        now,
+        PARENT_SETTINGS_HOLD_MS
+      );
+      parentHoldStateRef.current = res.nextState;
+      setParentHoldProgress(res.progress);
+
+      if (res.shouldTrigger) {
+        parentHoldRafRef.current = null;
+        setParentHoldProgress(0);
+        onOpenParentControls?.();
+        return;
+      }
+
+      if (parentHoldStateRef.current.active) {
+        parentHoldRafRef.current = requestAnimationFrame(step);
+      } else {
+        parentHoldRafRef.current = null;
+      }
+    };
+
+    parentHoldRafRef.current = requestAnimationFrame(step);
+  };
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handleWindowBlur = () => cancelParentHold();
+    window.addEventListener('blur', handleWindowBlur);
+    return () => {
+      window.removeEventListener('blur', handleWindowBlur);
+      cancelParentHold();
+    };
+  }, []);
 
   const cancelExitHold = (showShortTapHint: boolean) => {
     if (holdRafRef.current !== null) {
@@ -367,8 +465,8 @@ export const CareHudAndDock: React.FC<CareHudAndDockProps> = ({
           />
         </div>
 
-        {/* Right: Non-interactive Voice Dot, Name Tag, Tappable Coin Jar + Shop, Mute, Parent Hold-1.8s X */}
-        <div className="flex items-center gap-1.5 sm:gap-2 pointer-events-auto">
+        {/* Right: Voice Dot, Name Tag, Coin Jar/Shop, Bedtime, Mute, Fullscreen, Parent Gear (5s), Exit X (1.8s) */}
+        <div className="flex flex-wrap items-center justify-end gap-1 sm:gap-1.5 pointer-events-auto">
           <VoiceStatusIndicator status={voiceStatus} notice={voiceNotice} />
 
           <button
@@ -459,6 +557,35 @@ export const CareHudAndDock: React.FC<CareHudAndDockProps> = ({
             )}
           </button>
 
+          {/* Bedtime Wind-Down Moon/Sun Toggle */}
+          <button
+            type="button"
+            tabIndex={-1}
+            data-testid="bedtime-toggle-button"
+            aria-pressed={bedtimeMode}
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onToggleBedtime?.();
+            }}
+            aria-label={
+              bedtimeMode
+                ? 'Switch to daytime room'
+                : 'Switch to Bedtime Wind-Down mode'
+            }
+            title={bedtimeMode ? 'Daytime mode' : 'Bedtime Wind-Down mode'}
+            className={`w-9 h-9 sm:w-10 sm:h-10 rounded-2xl backdrop-blur-[2px] border-2 border-[#2D231E] shadow-[0_2px_0_rgba(45,35,30,0.16)] flex items-center justify-center active:scale-95 transition-all duration-150 cursor-pointer shrink-0 ${
+              bedtimeMode
+                ? 'bg-[#2C335E] text-[#FFE89E] hover:bg-[#374074]'
+                : 'bg-[#FFFDF7]/95 text-[#2D231E] hover:bg-[#FAF1E1]'
+            }`}
+          >
+            {bedtimeMode ? (
+              <Sun className="w-4 h-4 sm:w-5 sm:h-5" aria-hidden="true" />
+            ) : (
+              <Moon className="w-4 h-4 sm:w-5 sm:h-5" aria-hidden="true" />
+            )}
+          </button>
+
           <button
             type="button"
             tabIndex={-1}
@@ -475,6 +602,76 @@ export const CareHudAndDock: React.FC<CareHudAndDockProps> = ({
             ) : (
               <SoundOnIcon className="w-5 h-5" />
             )}
+          </button>
+
+          {/* Standalone Fullscreen Toggle (gracefully hidden if unsupported) */}
+          {fullscreenSupported && (
+            <button
+              type="button"
+              tabIndex={-1}
+              data-testid="fullscreen-toggle-button"
+              aria-pressed={isFullscreen}
+              onClick={(e) => {
+                e.currentTarget.blur();
+                void toggleDocumentFullscreen().then((next) =>
+                  setIsFullscreen(next)
+                );
+              }}
+              aria-label={
+                isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'
+              }
+              title={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
+              className="w-9 h-9 sm:w-10 sm:h-10 rounded-2xl bg-[#FFFDF7]/95 backdrop-blur-[2px] border-2 border-[#2D231E] shadow-[0_2px_0_rgba(45,35,30,0.16)] flex items-center justify-center hover:bg-[#FAF1E1] active:scale-95 transition-all duration-150 cursor-pointer shrink-0"
+            >
+              {isFullscreen ? (
+                <Minimize2
+                  className="w-4 h-4 sm:w-5 sm:h-5 text-[#2D231E]"
+                  aria-hidden="true"
+                />
+              ) : (
+                <Maximize2
+                  className="w-4 h-4 sm:w-5 sm:h-5 text-[#2D231E]"
+                  aria-hidden="true"
+                />
+              )}
+            </button>
+          )}
+
+          {/* Discreet Toddler-Safe Parent / Dev Controls Gear (5,000 ms press-and-hold) */}
+          <button
+            type="button"
+            tabIndex={-1}
+            data-testid="parent-controls-hold-button"
+            aria-label="Hold for 5 seconds for Parent Controls"
+            title="Parent Controls: hold for 5 seconds"
+            onPointerDown={() => startParentHold()}
+            onPointerUp={() => cancelParentHold()}
+            onPointerCancel={() => cancelParentHold()}
+            onPointerLeave={() => cancelParentHold()}
+            onContextMenu={(e) => e.preventDefault()}
+            className="relative w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-[#FFFDF7]/95 backdrop-blur-[2px] border-2 border-[#2D231E] shadow-[0_2px_0_rgba(45,35,30,0.16)] flex items-center justify-center hover:bg-[#FAF1E1] active:scale-95 transition-all duration-150 cursor-pointer shrink-0 touch-none"
+          >
+            <svg
+              viewBox="0 0 38 38"
+              className="pointer-events-none absolute inset-0 w-full h-full -rotate-90"
+              aria-hidden="true"
+            >
+              <circle
+                cx="19"
+                cy="19"
+                r="16"
+                fill="none"
+                stroke="#2BA89E"
+                strokeWidth="3.5"
+                strokeDasharray={ringCircumference}
+                strokeDashoffset={ringCircumference * (1 - parentHoldProgress)}
+                strokeLinecap="round"
+              />
+            </svg>
+            <Settings
+              className="w-4 h-4 text-[#2D231E] relative z-10"
+              aria-hidden="true"
+            />
           </button>
 
           {/* Toddler-safe Parent Hold-to-Exit Corner X (1.8 seconds) */}

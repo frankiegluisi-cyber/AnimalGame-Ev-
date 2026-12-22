@@ -66,7 +66,18 @@ import {
 } from './components/EnchantedGuideLine';
 import { PauseModal, RenameModal } from './components/RenameModal';
 import { ShopModal } from './components/ShopModal';
+import { ParentControlsModal } from './components/ParentControlsModal';
 import { CoinIcon } from './components/HudIcons';
+import {
+  DEV_BONUS_COINS,
+  PET_SAVE_STORAGE_KEY,
+  getToyTapBackReaction,
+  grantBonusCoinsAndPersist,
+  loadBedtimeMode,
+  resolveRoomScene,
+  saveBedtimeMode,
+  toggleBedtimeMode,
+} from './game/phase6Helpers';
 import livingRoomImg from './assets/images/pip_living_room_1797784817200.jpg';
 import bathRoomImg from './assets/images/pip_bath_room_1797784819393.jpg';
 import nightRoomImg from './assets/images/pip_night_room_1797784818557.jpg';
@@ -74,7 +85,7 @@ import nightRoomImg from './assets/images/pip_night_room_1797784818557.jpg';
 // === CONFIG ===
 type GameShellState = 'title' | 'playing' | 'paused';
 
-const SAVE_STORAGE_KEY = 'evie_pip_virtual_pet_save_v1';
+const SAVE_STORAGE_KEY = PET_SAVE_STORAGE_KEY;
 const SILENCE_DEBOUNCE_MS = 950;
 const SPEECH_POST_CANCEL_DELAY_MS = 20;
 const RESUME_LISTENING_COOLDOWN_MS = 200;
@@ -223,7 +234,14 @@ export default function App() {
 
   // 4-Mode Care State
   const [activeMode, setActiveMode] = useState<ActiveMode>('feed');
-  const [room, setRoom] = useState<RoomScene>('living');
+  const [bedtimeMode, setBedtimeMode] = useState<boolean>(() =>
+    loadBedtimeMode(typeof window !== 'undefined' ? window.localStorage : null)
+  );
+  const [room, setRoom] = useState<RoomScene>(() =>
+    loadBedtimeMode(typeof window !== 'undefined' ? window.localStorage : null)
+      ? 'night'
+      : 'living'
+  );
   const [emotion, setEmotion] = useState<PetEmotion>('happy');
   const [animationCue, setAnimationCue] = useState<CompanionCue>('wave');
   const [cueToken, setCueToken] = useState(1);
@@ -276,6 +294,7 @@ export default function App() {
   // Modals & Backdrop Fallback
   const [showRename, setShowRename] = useState(false);
   const [showShop, setShowShop] = useState(false);
+  const [showParentControls, setShowParentControls] = useState(false);
   const [imageErrorMap, setImageErrorMap] = useState<Record<string, boolean>>(
     {}
   );
@@ -291,6 +310,10 @@ export default function App() {
   showRenameRef.current = showRename;
   const showShopRef = useRef(showShop);
   showShopRef.current = showShop;
+  const showParentControlsRef = useRef(showParentControls);
+  showParentControlsRef.current = showParentControls;
+  const bedtimeModeRef = useRef(bedtimeMode);
+  bedtimeModeRef.current = bedtimeMode;
 
   const recognitionRef = useRef<BrowserSpeechRecognition | null>(null);
   const isPipSpeakingRef = useRef(false);
@@ -631,6 +654,7 @@ export default function App() {
           gameStateRef.current === 'playing' &&
           !showRenameRef.current &&
           !showShopRef.current &&
+          !showParentControlsRef.current &&
           !parrotEchoActiveRef.current &&
           !speechPausedForRetriesRef.current
         ) {
@@ -815,6 +839,7 @@ export default function App() {
       mutedRef.current ||
       showRenameRef.current ||
       showShopRef.current ||
+      showParentControlsRef.current ||
       isPipSpeakingRef.current ||
       parrotEchoActiveRef.current ||
       speechPausedForRetriesRef.current
@@ -936,7 +961,8 @@ export default function App() {
           transientSpeechRetriesRef.current <= MAX_SPEECH_TRANSIENT_RETRIES &&
           gameStateRef.current === 'playing' &&
           !showRenameRef.current &&
-          !showShopRef.current
+          !showShopRef.current &&
+          !showParentControlsRef.current
         ) {
           const retries = transientSpeechRetriesRef.current;
           let delayMs = 260;
@@ -994,7 +1020,8 @@ export default function App() {
           resumeHandsFree &&
           gameStateRef.current === 'playing' &&
           !showRenameRef.current &&
-          !showShopRef.current
+          !showShopRef.current &&
+          !showParentControlsRef.current
         ) {
           transientSpeechRetriesRef.current = 0;
           lastSpeechErrorRef.current = null;
@@ -1015,7 +1042,8 @@ export default function App() {
       mutedRef.current ||
       gameStateRef.current !== 'playing' ||
       showRenameRef.current ||
-      showShopRef.current
+      showShopRef.current ||
+      showParentControlsRef.current
     ) {
       stopParrotEcho(false);
       return;
@@ -1055,7 +1083,8 @@ export default function App() {
           gameStateRef.current === 'playing' &&
           !mutedRef.current &&
           !showRenameRef.current &&
-          !showShopRef.current
+          !showShopRef.current &&
+          !showParentControlsRef.current
         ) {
           setParrotEchoState('listening');
           parrotEchoRestartTimerRef.current = window.setTimeout(() => {
@@ -1072,7 +1101,8 @@ export default function App() {
           gameStateRef.current === 'playing' &&
           !mutedRef.current &&
           !showRenameRef.current &&
-          !showShopRef.current
+          !showShopRef.current &&
+          !showParentControlsRef.current
         ) {
           parrotEchoRestartTimerRef.current = window.setTimeout(() => {
             parrotEchoRestartTimerRef.current = null;
@@ -1117,7 +1147,8 @@ export default function App() {
             !voiceUnavailableRef.current &&
             gameStateRef.current === 'playing' &&
             !showRenameRef.current &&
-          !showShopRef.current
+          !showShopRef.current &&
+          !showParentControlsRef.current
           ) {
             scheduleResumeListening(260);
           }
@@ -1205,9 +1236,15 @@ export default function App() {
     }
   }, [clearVoiceTimers, pauseListeningImmediately, stopParrotEcho]);
 
-  // Keep hands-free listening synced with playing/muted/rename/shop state
+  // Keep hands-free listening synced with playing/muted/rename/shop/parent-controls state
   useEffect(() => {
-    if (gameState === 'playing' && !muted && !showRename && !showShop) {
+    if (
+      gameState === 'playing' &&
+      !muted &&
+      !showRename &&
+      !showShop &&
+      !showParentControls
+    ) {
       if (
         !isPipSpeakingRef.current &&
         !voiceUnavailableRef.current &&
@@ -1227,6 +1264,7 @@ export default function App() {
     muted,
     showRename,
     showShop,
+    showParentControls,
     startHandsFreeListening,
     pauseListeningImmediately,
     stopParrotEcho,
@@ -1273,7 +1311,8 @@ export default function App() {
         !parrotEchoActiveRef.current &&
         now >= celebrationUntilRef.current &&
         !showRenameRef.current &&
-        !showShopRef.current;
+        !showShopRef.current &&
+          !showParentControlsRef.current;
 
       const nextNudge = evaluateGentleNudge({
         now,
@@ -1376,6 +1415,10 @@ export default function App() {
           setShowShop(false);
           return;
         }
+        if (showParentControls) {
+          setShowParentControls(false);
+          return;
+        }
         setGameState((prev) => (prev === 'playing' ? 'paused' : 'playing'));
       } else if (e.key.toLowerCase() === 'm') {
         setMuted((prev) => {
@@ -1397,7 +1440,14 @@ export default function App() {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [gameState, handleStartGame, showRename, showShop, stopAllVoiceAndAudio]);
+  }, [
+    gameState,
+    handleStartGame,
+    showRename,
+    showShop,
+    showParentControls,
+    stopAllVoiceAndAudio,
+  ]);
 
   // === STEP 2: 4-MODE SWITCHING ===
   const handleSelectMode = useCallback(
@@ -1428,7 +1478,7 @@ export default function App() {
       }
 
       if (mode === 'bath') {
-        setRoom('bath');
+        setRoom(resolveRoomScene('bath', bedtimeModeRef.current));
         const remaining = bathSmudgesRef.current.filter((s) => !s.cleaned).length;
         if (remaining === 0 && bathFoamRef.current.length === 0) {
           setBathSmudges(createInitialBathSmudges());
@@ -1445,7 +1495,7 @@ export default function App() {
         setWaterOn(false);
         setWandBubbles([]);
         soundFx.stopWaterLoop();
-        setRoom('living');
+        setRoom(resolveRoomScene(mode, bedtimeModeRef.current));
 
         if (mode === 'feed') {
           setSpeechText('Yum-yum-yummy! Drag a tasty snack or rainbow ice cream to my mouth!');
@@ -1906,7 +1956,13 @@ export default function App() {
         variant === 'cuddle' ? 2800 : variant === 'toss' ? 2750 : 2700;
 
       celebrationUntilRef.current = Date.now() + durationMs + 150;
-      setActivePlayedToy({ id: toy.id, variant, key: toyKey });
+      setActivePlayedToy({
+        id: toy.id,
+        variant,
+        key: toyKey,
+        settled: false,
+        tapToken: 0,
+      });
 
       // Award happiness, coins, and spoken reaction once per drop
       setSaveState((prev) => ({
@@ -1946,11 +2002,64 @@ export default function App() {
         scheduleToyStep(650, () => soundFx.playPurr());
       }
 
+      // Settle toy beside Pip for Tap-Back room interaction, then auto-clear after 12s idle
       scheduleToyStep(durationMs, () => {
+        setActivePlayedToy((prev) =>
+          prev && prev.key === toyKey ? { ...prev, settled: true } : prev
+        );
+      });
+      scheduleToyStep(durationMs + 12000, () => {
         setActivePlayedToy((prev) => (prev && prev.key === toyKey ? null : prev));
       });
     },
     [dismissGuide, clearPlayedToy, triggerCue, awardCoins, speakPipLine]
+  );
+
+  const handleTapPlayedToy = useCallback(
+    (toy: ActivePlayedToy) => {
+      soundFx.unlock();
+      dismissGuide();
+
+      for (const timerId of playedToyTimersRef.current) {
+        window.clearTimeout(timerId);
+      }
+      playedToyTimersRef.current = [];
+
+      const reaction = getToyTapBackReaction(toy.id, toy.variant);
+      if (reaction.sfx === 'boing') {
+        soundFx.playBoing();
+      } else if (reaction.sfx === 'purr_squeak') {
+        soundFx.playSqueak();
+        soundFx.playPurr();
+      } else {
+        soundFx.playSparkleChime();
+      }
+
+      celebrationUntilRef.current = Date.now() + 1800;
+      triggerCue(reaction.cue, reaction.emotion);
+      setSpeechText(reaction.speechCaption);
+
+      setActivePlayedToy((prev) =>
+        prev && prev.key === toy.key
+          ? {
+              ...prev,
+              settled: true,
+              tapToken: (prev.tapToken ?? 0) + 1,
+            }
+          : prev
+      );
+
+      const idleTimer = window.setTimeout(() => {
+        playedToyTimersRef.current = playedToyTimersRef.current.filter(
+          (id) => id !== idleTimer
+        );
+        setActivePlayedToy((prev) =>
+          prev && prev.key === toy.key ? null : prev
+        );
+      }, 12000);
+      playedToyTimersRef.current.push(idleTimer);
+    },
+    [dismissGuide, triggerCue]
   );
 
   const handleAccessoryDrop = useCallback(
@@ -2046,6 +2155,46 @@ export default function App() {
     [speakPipLine]
   );
 
+  // === PHASE 6: BEDTIME WIND-DOWN & PARENT/DEV CONTROLS ===
+  const handleToggleBedtime = useCallback(() => {
+    soundFx.unlock();
+    dismissGuide();
+    const nextBedtime = toggleBedtimeMode(bedtimeModeRef.current);
+    bedtimeModeRef.current = nextBedtime;
+    setBedtimeMode(nextBedtime);
+    saveBedtimeMode(
+      nextBedtime,
+      typeof window !== 'undefined' ? window.localStorage : null
+    );
+    setRoom(resolveRoomScene(activeMode, nextBedtime));
+
+    if (nextBedtime) {
+      soundFx.playLullabyHush();
+      triggerCue('yawn', 'sleepy');
+      setSpeechText(
+        `Shhh... starry bedtime wind-down! Cozy night-night time for ${saveStateRef.current.petName}.`
+      );
+    } else {
+      soundFx.playSparkleChime();
+      triggerCue('wave', 'happy');
+      setSpeechText(
+        `Good morning sunshine! Let us play with ${saveStateRef.current.petName}!`
+      );
+    }
+  }, [activeMode, dismissGuide, triggerCue]);
+
+  const handleDevAddBonusCoins = useCallback(() => {
+    soundFx.unlock();
+    const { nextState } = grantBonusCoinsAndPersist(
+      saveStateRef.current,
+      DEV_BONUS_COINS,
+      typeof window !== 'undefined' ? window.localStorage : null
+    );
+    saveStateRef.current = nextState;
+    setSaveState(nextState);
+    soundFx.playCoin();
+  }, []);
+
   // === PARENT EXIT / RESET ===
   const handleParentExitHold = () => {
     stopAllVoiceAndAudio();
@@ -2074,6 +2223,12 @@ export default function App() {
     shownGuidesRef.current.clear();
     setActiveNudge(null);
     setSaveState(fresh);
+    setBedtimeMode(false);
+    bedtimeModeRef.current = false;
+    saveBedtimeMode(
+      false,
+      typeof window !== 'undefined' ? window.localStorage : null
+    );
     setActiveMode('feed');
     setPlaySubMode('toys');
     setRoom('living');
@@ -2122,11 +2277,20 @@ export default function App() {
                 : 'radial-gradient(circle at 50% 48%, rgba(255,250,238,0) 48%, rgba(58,41,28,0.16) 100%)',
           }}
         />
+        {bedtimeMode && (
+          <div
+            aria-hidden="true"
+            data-testid="bedtime-ambient-veil"
+            className="pointer-events-none absolute inset-0 bg-[#141938]/24 transition-opacity duration-500"
+          />
+        )}
       </div>
 
       {/* Interactive Character Stage */}
       <div
-        className={`relative z-10 w-full h-full flex items-center justify-center transition-transform duration-500 ease-out ${
+        className={`relative z-10 w-full h-full flex items-center justify-center transition-all duration-500 ease-out ${
+          bedtimeMode ? 'brightness-[0.94]' : ''
+        } ${
           gameState === 'title'
             ? 'md:translate-x-[18%] translate-y-[14%]'
             : 'translate-x-0 -translate-y-[6%] sm:-translate-y-[5%]'
@@ -2140,6 +2304,7 @@ export default function App() {
           cueToken={cueToken}
           isSpeaking={isSpeaking}
           isNapping={false}
+          bedtimeMode={bedtimeMode}
           room={room}
           activeMode={activeMode}
           activeNudge={activeNudge}
@@ -2154,6 +2319,7 @@ export default function App() {
           bathFoamSpots={activeMode === 'bath' ? bathFoamSpots : []}
           waterOn={activeMode === 'bath' && waterOn}
           onTickleSpot={handleTickleSpot}
+          onTapPlayedToy={handleTapPlayedToy}
         />
       </div>
 
@@ -2217,12 +2383,14 @@ export default function App() {
                 : null
           }
           muted={muted}
+          bedtimeMode={bedtimeMode}
           speechText={speechText}
           voiceStatus={voiceStatus}
           voiceNotice={voiceNotice}
           parrotEchoState={parrotEchoState}
           tickleProgress={tickleProgress}
           onSelectMode={handleSelectMode}
+          onToggleBedtime={handleToggleBedtime}
           onToggleParrotEcho={handleToggleParrotEcho}
           onToggleMute={() => {
             setMuted((prev) => {
@@ -2246,6 +2414,7 @@ export default function App() {
           onParentExitHoldComplete={handleParentExitHold}
           onOpenRename={() => setShowRename(true)}
           onOpenShop={() => setShowShop(true)}
+          onOpenParentControls={() => setShowParentControls(true)}
         >
           <DraggableCareTools
             activeMode={activeMode}
@@ -2325,6 +2494,15 @@ export default function App() {
           onSelectPet={handleSelectPet}
           onNeedMoreCoins={handleNeedMoreCoins}
           onClose={() => setShowShop(false)}
+        />
+      )}
+
+      {/* PARENT & DEV CONTROLS MODAL */}
+      {showParentControls && (
+        <ParentControlsModal
+          coins={saveState.coins}
+          onAddBonusCoins={handleDevAddBonusCoins}
+          onClose={() => setShowParentControls(false)}
         />
       )}
 

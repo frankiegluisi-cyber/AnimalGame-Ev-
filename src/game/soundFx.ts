@@ -140,6 +140,52 @@ class SoundEngine {
     });
   }
 
+  /** Gentle synthesized music-box chime + soft low-pass "hush" for Bedtime Wind-Down Mode. */
+  public playLullabyHush(): void {
+    if (this.muted) return;
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+
+    const chimeNotes = [659.25, 587.33, 523.25, 392.0];
+    chimeNotes.forEach((n, idx) => {
+      this.playTone(n, 0.52, 'sine', 0.06, idx * 0.24);
+    });
+
+    try {
+      const durationSec = 0.95;
+      const length = Math.floor(ctx.sampleRate * durationSec);
+      const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
+      const data = buffer.getChannelData(0);
+      let lastOut = 0;
+      for (let i = 0; i < length; i++) {
+        const white = Math.random() * 2 - 1;
+        lastOut = (lastOut + 0.05 * white) / 1.05;
+        data[i] = lastOut * 1.4;
+      }
+
+      const noise = ctx.createBufferSource();
+      noise.buffer = buffer;
+
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.value = 520;
+
+      const gain = ctx.createGain();
+      const now = ctx.currentTime;
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.linearRampToValueAtTime(0.025, now + 0.16);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + durationSec);
+
+      noise.connect(filter);
+      filter.connect(gain);
+      gain.connect(ctx.destination);
+      noise.start(now);
+      noise.stop(now + durationSec + 0.02);
+    } catch {
+      // Ignore Web Audio noise synthesis issues gracefully
+    }
+  }
+
   public playCelebrate(): void {
     const chord = [523, 659, 784, 1046];
     chord.forEach((n, idx) => {

@@ -277,12 +277,75 @@
   }
 }
 
+@keyframes toyTapBounce {
+  0% {
+    transform: translateY(0) scaleX(1.16) scaleY(0.84) rotate(0deg);
+  }
+  32% {
+    transform: translateY(-54px) scaleX(0.95) scaleY(1.08) rotate(140deg);
+  }
+  62% {
+    transform: translateY(4px) scaleX(1.14) scaleY(0.86) rotate(280deg);
+  }
+  82% {
+    transform: translateY(-16px) scaleX(0.98) scaleY(1.03) rotate(340deg);
+  }
+  100% {
+    transform: translateY(0) scale(1) rotate(360deg);
+  }
+}
+
+@keyframes toyTapHug {
+  0% {
+    transform: translate(0, 0) scale(1) rotate(0deg);
+  }
+  25% {
+    transform: translate(-8px, -10px) scale(1.14, 0.92) rotate(-10deg);
+  }
+  55% {
+    transform: translate(6px, -6px) scale(0.96, 1.1) rotate(9deg);
+  }
+  80% {
+    transform: translate(-4px, -3px) scale(1.06, 0.97) rotate(-4deg);
+  }
+  100% {
+    transform: translate(0, 0) scale(1) rotate(0deg);
+  }
+}
+
+@keyframes plushieHeartBurst {
+  0% {
+    opacity: 0;
+    transform: translateY(6px) scale(0.5);
+  }
+  25% {
+    opacity: 1;
+    transform: translateY(-12px) scale(1.12);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-44px) scale(0.85);
+  }
+}
+
 .animate-toy-cuddle {
   animation: toyPlushieCuddle 2.8s ease-in-out forwards;
 }
 
 .animate-egg-shake {
   animation: eggShake 420ms cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
+}
+
+.animate-toy-tap-bounce {
+  animation: toyTapBounce 620ms cubic-bezier(0.28, 0.84, 0.42, 1) both;
+}
+
+.animate-toy-tap-hug {
+  animation: toyTapHug 700ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-plushie-heart-burst {
+  animation: plushieHeartBurst 850ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -297,7 +360,10 @@
   .animate-toy-bounce,
   .animate-toy-toss,
   .animate-toy-cuddle,
-  .animate-egg-shake {
+  .animate-egg-shake,
+  .animate-toy-tap-bounce,
+  .animate-toy-tap-hug,
+  .animate-plushie-heart-burst {
     animation: none;
   }
 }

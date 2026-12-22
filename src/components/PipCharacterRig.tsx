@@ -100,6 +100,8 @@ export interface ActivePlayedToy {
   id: string;
   variant: PlayedToyVariant;
   key: number;
+  settled?: boolean;
+  tapToken?: number;
 }
 
 export interface BathSmudge {
@@ -127,6 +129,7 @@ interface PipCharacterRigProps {
   isSpeaking: boolean;
   isListening?: boolean;
   isNapping: boolean;
+  bedtimeMode?: boolean;
   room: RoomScene;
   activeMode?: ActiveMode;
   equippedAccessories: Partial<Record<AccessorySlot, string>>;
@@ -141,6 +144,11 @@ interface PipCharacterRigProps {
   waterOn?: boolean;
   activeNudge?: GentleNudgeKind | null;
   onTickleSpot?: (spot: TickleSpotId, clientX: number, clientY: number) => void;
+  onTapPlayedToy?: (
+    toy: ActivePlayedToy,
+    clientX: number,
+    clientY: number
+  ) => void;
   onHeadPat?: () => void;
   onNoseBoop?: () => void;
   onBellyTickle?: () => void;
@@ -181,6 +189,7 @@ export const PipCharacterRig: React.FC<PipCharacterRigProps> = ({
   isSpeaking,
   isListening = false,
   isNapping,
+  bedtimeMode = false,
   room,
   activeMode = 'feed',
   equippedAccessories,
@@ -195,6 +204,7 @@ export const PipCharacterRig: React.FC<PipCharacterRigProps> = ({
   waterOn = false,
   activeNudge = null,
   onTickleSpot,
+  onTapPlayedToy,
   onHeadPat,
   onNoseBoop,
   onBellyTickle,
@@ -232,6 +242,7 @@ export const PipCharacterRig: React.FC<PipCharacterRigProps> = ({
     isListening,
     interactive,
     isNapping,
+    bedtimeMode,
     room,
     isFoodHovering,
     isToyHovering,
@@ -246,6 +257,7 @@ export const PipCharacterRig: React.FC<PipCharacterRigProps> = ({
     isListening,
     interactive,
     isNapping,
+    bedtimeMode,
     room,
     isFoodHovering,
     isToyHovering,
@@ -525,7 +537,7 @@ export const PipCharacterRig: React.FC<PipCharacterRigProps> = ({
     }
   }, [activeEatingFood?.id, activeEatingFood?.biteStage]);
 
-  // Trigger synced particles for active on-stage toy play
+  // Trigger synced particles for active on-stage toy play & Tap-Back reactions
   useEffect(() => {
     if (!activePlayedToy) return;
     if (activePlayedToy.variant === 'bounce') {
@@ -534,9 +546,9 @@ export const PipCharacterRig: React.FC<PipCharacterRigProps> = ({
       spawnBurst('sparkle', 14, 0.6, 0.24);
       spawnBurst('confetti', 8, 0.6, 0.28);
     } else if (activePlayedToy.variant === 'cuddle') {
-      spawnBurst('heart', 12, 0.5, 0.54);
+      spawnBurst('heart', 14, 0.5, 0.54);
     }
-  }, [activePlayedToy?.key]);
+  }, [activePlayedToy?.key, activePlayedToy?.tapToken]);
 
   // Global pointer tracking so Pip's eyes gently follow Evie's mouse/touch
   useEffect(() => {
@@ -717,6 +729,7 @@ export const PipCharacterRig: React.FC<PipCharacterRigProps> = ({
         isListening: listeningProp,
         interactive: isInteractive,
         isNapping: napping,
+        bedtimeMode: isBedtime,
         room: currentRoom,
         isFoodHovering: foodHover,
         isToyHovering: toyHover,
@@ -761,6 +774,16 @@ export const PipCharacterRig: React.FC<PipCharacterRigProps> = ({
         st.ambientSpawnTimer = 0;
         spawnBurst('bubble', 2, 0.5, 0.72);
       } else if (napping && st.ambientSpawnTimer > 1.35) {
+        st.ambientSpawnTimer = 0;
+        spawnBurst('zzz', 1, 0.62, 0.3);
+      } else if (
+        isBedtime &&
+        !napping &&
+        !speaking &&
+        !eatingFood &&
+        !playedToy &&
+        st.ambientSpawnTimer > 2.4
+      ) {
         st.ambientSpawnTimer = 0;
         spawnBurst('zzz', 1, 0.62, 0.3);
       }
@@ -1231,9 +1254,15 @@ export const PipCharacterRig: React.FC<PipCharacterRigProps> = ({
         );
       }
       if (eyelidsRef.current) {
+        const cozySleepyAlpha =
+          emo === 'sleepy'
+            ? 0.55
+            : isBedtime && !speaking && !eatingFood && !playedToy
+              ? 0.36
+              : 0;
         const lidAlpha = napping
           ? 1
-          : Math.max(blinkAlpha, emo === 'sleepy' ? 0.55 : 0) *
+          : Math.max(blinkAlpha, cozySleepyAlpha) *
             (1 - st.happyEyeAmount);
         eyelidsRef.current.setAttribute('opacity', lidAlpha.toFixed(3));
       }
@@ -1547,27 +1576,89 @@ export const PipCharacterRig: React.FC<PipCharacterRigProps> = ({
           );
         })()}
 
-        {/* Active On-Stage Toy Play (GPU-composited bounce, ring toss, or chest cuddle) */}
+        {/* Active On-Stage Toy Play & Tap-Back Room Interaction (bounce, ring toss, or chest cuddle) */}
         {activePlayedToy && (
-          <div
+          <button
             key={activePlayedToy.key}
+            type="button"
             data-testid="active-played-toy"
             data-toy-id={activePlayedToy.id}
             data-toy-variant={activePlayedToy.variant}
-            aria-hidden="true"
-            className={`pointer-events-none absolute z-25 will-change-transform drop-shadow-[0_6px_10px_rgba(45,35,30,0.28)] ${
-              activePlayedToy.variant === 'bounce'
-                ? 'top-[52%] left-[44%] animate-toy-bounce'
+            data-toy-settled={activePlayedToy.settled ? 'true' : 'false'}
+            aria-label={
+              activePlayedToy.variant === 'cuddle'
+                ? 'Tap plushie for a cozy hug'
                 : activePlayedToy.variant === 'toss'
-                  ? 'top-[46%] left-[46%] animate-toy-toss'
-                  : 'top-[58%] left-[42%] animate-toy-cuddle'
+                  ? 'Tap ring for a sparkle spin'
+                  : 'Tap bouncy ball to bounce'
+            }
+            onClick={(e) => {
+              e.stopPropagation();
+              onTapPlayedToy?.(activePlayedToy, e.clientX, e.clientY);
+            }}
+            className={`pointer-events-auto touch-manipulation cursor-pointer select-none absolute z-25 will-change-transform drop-shadow-[0_6px_10px_rgba(45,35,30,0.28)] focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-[#FFD44A] ${
+              activePlayedToy.settled
+                ? activePlayedToy.variant === 'bounce'
+                  ? 'bottom-[8%] left-[1%] w-20 h-20 sm:w-24 sm:h-24 p-2 rounded-full flex items-center justify-center bg-[#FFFDF7]/25 hover:bg-[#FFFDF7]/45 active:scale-95 transition-transform'
+                  : 'bottom-[8%] right-[1%] w-20 h-20 sm:w-24 sm:h-24 p-2 rounded-full flex items-center justify-center bg-[#FFFDF7]/25 hover:bg-[#FFFDF7]/45 active:scale-95 transition-transform'
+                : activePlayedToy.variant === 'bounce'
+                  ? 'top-[52%] left-[44%] w-20 h-20 sm:w-24 sm:h-24 flex items-center justify-center animate-toy-bounce'
+                  : activePlayedToy.variant === 'toss'
+                    ? 'top-[46%] left-[46%] w-20 h-20 sm:w-24 sm:h-24 flex items-center justify-center animate-toy-toss'
+                    : 'top-[58%] left-[42%] w-20 h-20 sm:w-24 sm:h-24 flex items-center justify-center animate-toy-cuddle'
             }`}
           >
-            <ToySvg
-              id={activePlayedToy.id as SillyToyItem['id']}
-              className="w-16 h-16 sm:w-20 sm:h-20"
-            />
-          </div>
+            <span
+              key={`${activePlayedToy.key}-${activePlayedToy.tapToken ?? 0}`}
+              className={`relative flex items-center justify-center ${
+                (activePlayedToy.tapToken ?? 0) > 0
+                  ? activePlayedToy.variant === 'cuddle'
+                    ? 'animate-toy-tap-hug'
+                    : 'animate-toy-tap-bounce'
+                  : ''
+              }`}
+            >
+              <ToySvg
+                id={activePlayedToy.id as SillyToyItem['id']}
+                className="w-16 h-16 sm:w-20 sm:h-20"
+              />
+            </span>
+
+            {activePlayedToy.variant === 'cuddle' &&
+              (activePlayedToy.tapToken ?? 0) > 0 && (
+                <span
+                  key={`hearts-${activePlayedToy.tapToken}`}
+                  aria-hidden="true"
+                  data-testid="plushie-heart-burst"
+                  className="pointer-events-none absolute -top-4 inset-x-0 flex items-center justify-center gap-1 animate-plushie-heart-burst"
+                >
+                  <svg viewBox="0 0 24 24" className="w-5 h-5">
+                    <path
+                      d="M12 20.5 C12 20.5 3.5 14.8 3.5 8.8 C3.5 5.8 5.8 3.8 8.3 3.8 C10 3.8 11.3 4.8 12 6 C12.7 4.8 14 3.8 15.7 3.8 C18.2 3.8 20.5 5.8 20.5 8.8 C20.5 14.8 12 20.5 12 20.5 Z"
+                      fill="#FF6F8F"
+                      stroke="#2D231E"
+                      strokeWidth="1.8"
+                    />
+                  </svg>
+                  <svg viewBox="0 0 24 24" className="w-6 h-6 -mt-3">
+                    <path
+                      d="M12 20.5 C12 20.5 3.5 14.8 3.5 8.8 C3.5 5.8 5.8 3.8 8.3 3.8 C10 3.8 11.3 4.8 12 6 C12.7 4.8 14 3.8 15.7 3.8 C18.2 3.8 20.5 5.8 20.5 8.8 C20.5 14.8 12 20.5 12 20.5 Z"
+                      fill="#F4715E"
+                      stroke="#2D231E"
+                      strokeWidth="1.8"
+                    />
+                  </svg>
+                  <svg viewBox="0 0 24 24" className="w-4 h-4">
+                    <path
+                      d="M12 20.5 C12 20.5 3.5 14.8 3.5 8.8 C3.5 5.8 5.8 3.8 8.3 3.8 C10 3.8 11.3 4.8 12 6 C12.7 4.8 14 3.8 15.7 3.8 C18.2 3.8 20.5 5.8 20.5 8.8 C20.5 14.8 12 20.5 12 20.5 Z"
+                      fill="#FFA2B8"
+                      stroke="#2D231E"
+                      strokeWidth="1.8"
+                    />
+                  </svg>
+                </span>
+              )}
+          </button>
         )}
 
         <svg
@@ -2195,7 +2286,7 @@ export const PipCharacterRig: React.FC<PipCharacterRigProps> = ({
             </g>
 
             {/* BATH MODE: Soft Removable Dirt Smudges on Pip */}
-            {room === 'bath' &&
+            {(room === 'bath' || activeMode === 'bath') &&
               bathSmudges.map(
                 (smudge) =>
                   !smudge.cleaned && (
@@ -2222,7 +2313,7 @@ export const PipCharacterRig: React.FC<PipCharacterRigProps> = ({
               )}
 
             {/* BATH MODE: Fluffy Soapy Foam Puffs Built by Scrubbing */}
-            {room === 'bath' &&
+            {(room === 'bath' || activeMode === 'bath') &&
               bathFoamSpots.map((foam) => (
                 <g key={foam.id} data-testid={`bath-foam-${foam.id}`}>
                   <circle

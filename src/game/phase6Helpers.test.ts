@@ -1,0 +1,156 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createInitialSaveState, migratePetSaveState } from './petEngine';
+import {
+  BEDTIME_STORAGE_KEY,
+  DEV_BONUS_COINS,
+  PARENT_SETTINGS_HOLD_MS,
+  PET_SAVE_STORAGE_KEY,
+  addBonusCoinsToState,
+  cancelPressHold,
+  createIdlePressHold,
+  evaluatePressHold,
+  getFullscreenElement,
+  getToyTapBackReaction,
+  grantBonusCoinsAndPersist,
+  isFullscreenSupported,
+  loadBedtimeMode,
+  resolveRoomScene,
+  saveBedtimeMode,
+  startPressHold,
+  toggleBedtimeMode,
+} from './phase6Helpers';
+
+function createMockStorage() {
+  const map = new Map<string, string>();
+  return {
+    map,
+    getItem(key: string) {
+      return map.has(key) ? (map.get(key) ?? null) : null;
+    },
+    setItem(key: string, value: string) {
+      map.set(key, value);
+    },
+  };
+}
+
+test('5,000 ms parent hold tracks progress, cancels immediately before 5s, and triggers once at >= 5,000 ms', () => {
+  assert.equal(PARENT_SETTINGS_HOLD_MS, 5000);
+
+  const idle = createIdlePressHold();
+  assert.equal(evaluatePressHold(idle, 1000).shouldTrigger, false);
+
+  // Start hold at t = 1000
+  const started = startPressHold(1000);
+  const mid = evaluatePressHold(started, 3500);
+  assert.equal(mid.progress, 0.5);
+  assert.equal(mid.shouldTrigger, false);
+
+  const almost = evaluatePressHold(started, 5999);
+  assert.ok(almost.progress > 0.99 && almost.progress < 1);
+  assert.equal(almost.shouldTrigger, false);
+
+  // Canceling on pointerUp/Leave/Cancel resets cleanly and never triggers
+  const canceled = cancelPressHold();
+  assert.equal(canceled.active, false);
+  assert.equal(canceled.startedAt, null);
+  const afterCancel = evaluatePressHold(canceled, 9000);
+  assert.equal(afterCancel.progress, 0);
+  assert.equal(afterCancel.shouldTrigger, false);
+
+  // Completing >= 5,000 ms triggers exactly once
+  const done = evaluatePressHold(started, 6000);
+  assert.equal(done.progress, 1);
+  assert.equal(done.shouldTrigger, true);
+  assert.equal(done.nextState.active, false);
+  assert.equal(done.nextState.completed, true);
+
+  const replay = evaluatePressHold(done.nextState, 7000);
+  assert.equal(replay.shouldTrigger, false);
+});
+
+test('+100 Coins helper updates balance and persists under evie_pip_virtual_pet_save_v1', () => {
+  assert.equal(DEV_BONUS_COINS, 100);
+  assert.equal(PET_SAVE_STORAGE_KEY, 'evie_pip_virtual_pet_save_v1');
+
+  const initial = {
+    ...createInitialSaveState(1000),
+    coins: 45,
+    unlockedPetIds: ['pip', 'mochi'],
+    activePetId: 'mochi',
+  };
+
+  const added = addBonusCoinsToState(initial, 100, 2000);
+  assert.equal(added.coins, 145);
+  assert.equal(added.activePetId, 'mochi');
+  assert.deepEqual(added.unlockedPetIds, ['pip', 'mochi']);
+
+  const storage = createMockStorage();
+  const { nextState, persisted } = grantBonusCoinsAndPersist(
+    initial,
+    DEV_BONUS_COINS,
+    storage,
+    3000
+  );
+  assert.equal(persisted, true);
+  assert.equal(nextState.coins, 145);
+
+  const raw = storage.getItem('evie_pip_virtual_pet_save_v1');
+  assert.ok(raw, 'Expected save payload to be written to evie_pip_virtual_pet_save_v1');
+  const roundTripped = migratePetSaveState(JSON.parse(raw));
+  assert.equal(roundTripped.coins, 145);
+  assert.equal(roundTripped.activePetId, 'mochi');
+
+  // Safe fallback if storage throws
+  const brokenStorage = {
+    setItem() {
+      throw new Error('QuotaExceededError');
+    },
+  };
+  const failedPersist = grantBonusCoinsAndPersist(initial, 100, brokenStorage, 4000);
+  assert.equal(failedPersist.nextState.coins, 145);
+  assert.equal(failedPersist.persisted, false);
+});
+
+test('Bedtime Wind-Down mode toggles cleanly, resolves night room, and persists safely', () => {
+  assert.equal(toggleBedtimeMode(false), true);
+  assert.equal(toggleBedtimeMode(true), false);
+
+  assert.equal(resolveRoomScene('feed', false), 'living');
+  assert.equal(resolveRoomScene('bath', false), 'bath');
+  assert.equal(resolveRoomScene('play', false), 'living');
+
+  assert.equal(resolveRoomScene('feed', true), 'night');
+  assert.equal(resolveRoomScene('bath', true), 'night');
+  assert.equal(resolveRoomScene('play', true), 'night');
+
+  const storage = createMockStorage();
+  assert.equal(loadBedtimeMode(storage), false);
+  assert.equal(saveBedtimeMode(true, storage), true);
+  assert.equal(storage.getItem(BEDTIME_STORAGE_KEY), 'true');
+  assert.equal(loadBedtimeMode(storage), true);
+  assert.equal(saveBedtimeMode(false, storage), true);
+  assert.equal(loadBedtimeMode(storage), false);
+});
+
+test('Tap-Back toy reactions return boing for bouncy ball, hug/hearts for plushie, and chime for ring toss', () => {
+  const ball = getToyTapBackReaction('bouncy_ball', 'bounce');
+  assert.equal(ball.sfx, 'boing');
+  assert.equal(ball.cue, 'dance_hop');
+  assert.equal(ball.particleBurst, 'sparkle');
+
+  const plushie = getToyTapBackReaction('soft_plushie', 'cuddle');
+  assert.equal(plushie.sfx, 'purr_squeak');
+  assert.equal(plushie.cue, 'purr');
+  assert.equal(plushie.particleBurst, 'heart');
+
+  const ring = getToyTapBackReaction('ring_toss', 'toss');
+  assert.equal(ring.sfx, 'chime');
+  assert.equal(ring.cue, 'ear_flop');
+  assert.equal(ring.particleBurst, 'confetti');
+});
+
+test('Fullscreen helpers degrade gracefully when document or Fullscreen API is unavailable', () => {
+  assert.equal(isFullscreenSupported(null), false);
+  assert.equal(getFullscreenElement(null), null);
+});
