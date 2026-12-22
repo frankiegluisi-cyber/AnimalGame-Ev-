@@ -1430,7 +1430,9 @@ export const PipCharacterRig: React.FC<PipCharacterRigProps> = ({
       data-pet-id={petId}
       data-emotion={emotion}
       data-cue={animationCue}
-      className="relative w-[290px] h-[300px] max-h-[46dvh] sm:w-[375px] sm:h-[385px] sm:max-h-[50dvh] md:w-[425px] md:h-[435px] md:max-h-[54dvh] flex items-center justify-center select-none"
+      className={`relative w-[290px] h-[300px] max-h-[46dvh] sm:w-[375px] sm:h-[385px] sm:max-h-[50dvh] md:w-[425px] md:h-[435px] md:max-h-[54dvh] flex items-center justify-center select-none ${
+        interactive ? 'pointer-events-auto' : 'pointer-events-none'
+      }`}
     >
       {/* Pooled particle overlay canvas scoped to character stage */}
       <canvas

@@ -119,8 +119,9 @@ test('Bedtime Wind-Down mode toggles cleanly, resolves night room, and persists 
   assert.equal(toggleBedtimeMode(false), true);
   assert.equal(toggleBedtimeMode(true), false);
 
-  assert.equal(resolveRoomScene('feed', false), 'living');
+  assert.equal(resolveRoomScene('feed', false), 'kitchen');
   assert.equal(resolveRoomScene('bath', false), 'bath');
+  assert.equal(resolveRoomScene('tickle', false), 'living');
   assert.equal(resolveRoomScene('play', false), 'living');
 
   assert.equal(resolveRoomScene('feed', true), 'night');

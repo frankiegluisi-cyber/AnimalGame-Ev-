@@ -23,7 +23,7 @@ export type SuggestedActivity =
   | 'rhythm_dance'
   | 'story';
 
-export type RoomScene = 'living' | 'bath' | 'night';
+export type RoomScene = 'living' | 'kitchen' | 'bath' | 'night' | 'nursery';
 
 export interface CareMeters {
   hunger: number;

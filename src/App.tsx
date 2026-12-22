@@ -67,6 +67,7 @@ import {
 import { PauseModal, RenameModal } from './components/RenameModal';
 import { ShopModal } from './components/ShopModal';
 import { ParentControlsModal } from './components/ParentControlsModal';
+import { InteractiveRoomBackdrop } from './components/InteractiveRoomBackdrop';
 import { CoinIcon } from './components/HudIcons';
 import {
   BEDTIME_ACTIVITIES,
@@ -82,9 +83,6 @@ import {
   toggleBedtimeMode,
   type BedtimeActivityId,
 } from './game/phase6Helpers';
-import livingRoomImg from './assets/images/pip_living_room_1797784817200.jpg';
-import bathRoomImg from './assets/images/pip_bath_room_1797784819393.jpg';
-import nightRoomImg from './assets/images/pip_night_room_1797784818557.jpg';
 
 // === CONFIG ===
 type GameShellState = 'title' | 'playing' | 'paused';
@@ -168,30 +166,6 @@ function createInitialBathSmudges(): BathSmudge[] {
   ];
 }
 
-const ROOM_BACKDROPS: Record<
-  RoomScene,
-  { src: string; alt: string; fallbackGradient: string }
-> = {
-  living: {
-    src: livingRoomImg,
-    alt: 'Warm sunlit storybook cottage living room',
-    fallbackGradient:
-      'radial-gradient(circle at 50% 35%, #FFF8E1 0%, #EFE2C6 65%, #D8C19B 100%)',
-  },
-  bath: {
-    src: bathRoomImg,
-    alt: 'Sunny storybook cottage bubble bathroom',
-    fallbackGradient:
-      'radial-gradient(circle at 50% 30%, #E3F7FC 0%, #B8E3EE 65%, #8EC6D6 100%)',
-  },
-  night: {
-    src: nightRoomImg,
-    alt: 'Cozy starry twilight storybook bedroom',
-    fallbackGradient:
-      'radial-gradient(circle at 50% 30%, #3E4678 0%, #272D54 65%, #1A1F3C 100%)',
-  },
-};
-
 function loadSavedState(): PetSaveState {
   if (typeof window === 'undefined') return createInitialSaveState();
   try {
@@ -242,9 +216,10 @@ export default function App() {
     loadBedtimeMode(typeof window !== 'undefined' ? window.localStorage : null)
   );
   const [room, setRoom] = useState<RoomScene>(() =>
-    loadBedtimeMode(typeof window !== 'undefined' ? window.localStorage : null)
-      ? 'night'
-      : 'living'
+    resolveRoomScene(
+      'feed',
+      loadBedtimeMode(typeof window !== 'undefined' ? window.localStorage : null)
+    )
   );
   const [emotion, setEmotion] = useState<PetEmotion>('happy');
   const [animationCue, setAnimationCue] = useState<CompanionCue>('wave');
@@ -300,9 +275,6 @@ export default function App() {
   const [showShop, setShowShop] = useState(false);
   const [showParentControls, setShowParentControls] = useState(false);
   const [starGlowActive, setStarGlowActive] = useState(false);
-  const [imageErrorMap, setImageErrorMap] = useState<Record<string, boolean>>(
-    {}
-  );
 
   // Refs for stable zero-echo voice loop & timers
   const starGlowTimerRef = useRef<number | null>(null);
@@ -2336,7 +2308,7 @@ export default function App() {
     );
     setActiveMode('feed');
     setPlaySubMode('toys');
-    setRoom('living');
+    setRoom('kitchen');
     setBathSmudges(createInitialBathSmudges());
     setBathFoamSpots([]);
     bathCelebratedRef.current = false;
@@ -2348,7 +2320,6 @@ export default function App() {
     showGuideOnce('feed', 150);
   };
 
-  const activeBackdrop = ROOM_BACKDROPS[room];
   const smudgesRemaining = bathSmudges.filter((s) => !s.cleaned).length;
   const stageClearance = getPetStageClearance(
     gameState,
@@ -2364,69 +2335,26 @@ export default function App() {
       }}
       className="relative w-full h-full overflow-hidden select-none"
     >
-      {/* Illustrated Storybook Room Backdrop with Zero-Broken-Image CSS Fallback */}
-      <div
-        className="absolute inset-0 z-0 transition-opacity duration-500"
-        style={{ background: activeBackdrop.fallbackGradient }}
-      >
-        {!imageErrorMap[room] && (
-          <img
-            src={activeBackdrop.src}
-            alt={activeBackdrop.alt}
-            referrerPolicy="no-referrer"
-            onError={() =>
-              setImageErrorMap((prev) => ({ ...prev, [room]: true }))
-            }
-            className="w-full h-full object-cover object-center"
-          />
-        )}
-        <div
-          className="pointer-events-none absolute inset-0"
-          style={{
-            background:
-              room === 'night'
-                ? 'radial-gradient(circle at 50% 48%, rgba(25,30,60,0.08) 0%, rgba(16,20,44,0.42) 100%)'
-                : 'radial-gradient(circle at 50% 48%, rgba(255,250,238,0) 48%, rgba(58,41,28,0.16) 100%)',
-          }}
-        />
-        {bedtimeMode && (
-          <div
-            aria-hidden="true"
-            data-testid="bedtime-ambient-veil"
-            className="pointer-events-none absolute inset-0 bg-[#141938]/24 transition-opacity duration-500"
-          />
-        )}
-      </div>
-
-      {/* Nighttime Star Glow Twinkle Shower */}
-      {bedtimeMode && starGlowActive && (
-        <div
-          aria-hidden="true"
-          data-testid="bedtime-star-glow-overlay"
-          className="pointer-events-none fixed inset-0 z-15 overflow-hidden"
-        >
-          {[
-            { left: '14%', top: '18%', delay: '0s' },
-            { left: '28%', top: '26%', delay: '0.2s' },
-            { left: '72%', top: '22%', delay: '0.1s' },
-            { left: '84%', top: '34%', delay: '0.35s' },
-            { left: '20%', top: '48%', delay: '0.15s' },
-            { left: '76%', top: '52%', delay: '0.28s' },
-          ].map((star, idx) => (
-            <span
-              key={idx}
-              style={{ left: star.left, top: star.top, animationDelay: star.delay }}
-              className="absolute text-2xl sm:text-3xl text-[#FFE57F] drop-shadow-[0_0_10px_rgba(255,229,127,0.95)] animate-spot-twinkle"
-            >
-              ✦
-            </span>
-          ))}
-        </div>
-      )}
+      {/* Interactive Per-Section & Per-Animal Cartoon Room Backdrop (Strictly Behind Pet Rig & Trays) */}
+      <InteractiveRoomBackdrop
+        room={room}
+        petId={saveState.activePetId}
+        bedtimeMode={bedtimeMode}
+        waterOn={activeMode === 'bath' && waterOn}
+        starGlowActive={starGlowActive}
+        interactive={gameState === 'playing'}
+        onToggleBedtime={handleToggleBedtime}
+        onToggleWater={handleToggleWater}
+        onPropReact={(message, cue) => {
+          dismissGuide();
+          setSpeechText(message);
+          if (cue) triggerCue(cue, 'happy');
+        }}
+      />
 
       {/* Interactive Character Stage with Dynamic HUD Clearance */}
       <div
-        className={`relative z-10 w-full h-full flex items-center justify-center transition-all duration-500 ease-out ${
+        className={`pointer-events-none relative z-10 w-full h-full flex items-center justify-center transition-all duration-500 ease-out ${
           bedtimeMode ? 'brightness-[0.94]' : ''
         } ${stageClearance.stageClassName}`}
       >
@@ -2457,20 +2385,11 @@ export default function App() {
         />
       </div>
 
-      {/* TAP-THE-BED DAY/NIGHT INTERACTIVE HIT-ZONE (Living & Night Rooms, hidden during Clean-Up) */}
+      {/* TAP-THE-BED DAY/NIGHT INTERACTIVE HIT-ZONE (Daytime Living & Kitchen Rooms, hidden during Clean-Up) */}
       {gameState === 'playing' &&
-        (room === 'living' || room === 'night') &&
+        (room === 'living' || room === 'kitchen') &&
         !(activeMode === 'play' && playSubMode === 'cleanup') && (
         <>
-          {room === 'night' && (
-            <button
-              type="button"
-              tabIndex={-1}
-              aria-label="Tap cozy bed to switch back to Daytime"
-              onClick={handleToggleBedtime}
-              className="hidden md:block fixed left-[9%] top-[54%] w-[24%] h-[22%] z-20 cursor-pointer bg-transparent rounded-3xl focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-[#FFE082]"
-            />
-          )}
           <button
             type="button"
             data-testid="room-bed-toggle"

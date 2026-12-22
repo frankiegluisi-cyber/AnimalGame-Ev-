@@ -109,7 +109,9 @@ export function resolveRoomScene(
   bedtimeMode: boolean
 ): RoomScene {
   if (bedtimeMode) return 'night';
-  return activeMode === 'bath' ? 'bath' : 'living';
+  if (activeMode === 'bath') return 'bath';
+  if (activeMode === 'feed') return 'kitchen';
+  return 'living';
 }
 
 export function loadBedtimeMode(
