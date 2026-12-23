@@ -60,7 +60,7 @@ export interface WardrobeItem {
   accentColor: string;
 }
 
-export type PetId = 'pip' | 'mochi' | 'biscuit' | 'luma' | 'puddle';
+export type PetId = 'pip' | 'mochi' | 'biscuit' | 'puddle' | 'clover' | 'luma';
 
 export interface MysteryPetDef {
   id: PetId;
@@ -68,6 +68,7 @@ export interface MysteryPetDef {
   species: string;
   eggLabel: string;
   cost: number;
+  tier: 'starter' | 'mystery' | 'legendary';
   tagline: string;
   greeting: string;
   eggPrimary: string;
@@ -82,6 +83,7 @@ export const MYSTERY_PET_CATALOG: readonly MysteryPetDef[] = [
     species: 'Fox-Kit',
     eggLabel: 'Starter Friend',
     cost: 0,
+    tier: 'starter',
     tagline: 'Cozy orange fox-kit',
     greeting: 'Boop-a-doop! Pip is ready to play with you!',
     eggPrimary: '#FFB97A',
@@ -93,7 +95,8 @@ export const MYSTERY_PET_CATALOG: readonly MysteryPetDef[] = [
     name: 'Mochi',
     species: 'Bunny',
     eggLabel: 'Mystery Egg #1',
-    cost: 150,
+    cost: 90,
+    tier: 'mystery',
     tagline: 'Soft cream & peach bunny',
     greeting:
       'Hoppity-hop! Hiya bestie, I am Mochi the Bunny! Let us wiggle my floppy ears and play!',
@@ -106,7 +109,8 @@ export const MYSTERY_PET_CATALOG: readonly MysteryPetDef[] = [
     name: 'Biscuit',
     species: 'Puppy',
     eggLabel: 'Mystery Egg #2',
-    cost: 250,
+    cost: 150,
+    tier: 'mystery',
     tagline: 'Warm golden-caramel puppy',
     greeting:
       'Woof-woof yay! I am Biscuit the Puppy! My tail is wagging so fast for you!',
@@ -115,30 +119,46 @@ export const MYSTERY_PET_CATALOG: readonly MysteryPetDef[] = [
     accentColor: '#DF9C4A',
   },
   {
-    id: 'luma',
-    name: 'Luma',
-    species: 'Unicorn',
-    eggLabel: 'Mystery Egg #3',
-    cost: 350,
-    tagline: 'Starry magical unicorn',
-    greeting:
-      'Sparkle-neigh! I am Luma the Unicorn! Let us make rainbow magic together!',
-    eggPrimary: '#E3D4FF',
-    eggSpot: '#FFD44A',
-    accentColor: '#8B72D6',
-  },
-  {
     id: 'puddle',
     name: 'Puddle',
     species: 'Otter',
-    eggLabel: 'Mystery Egg #4',
-    cost: 450,
+    eggLabel: 'Mystery Egg #3',
+    cost: 220,
+    tier: 'mystery',
     tagline: 'Splashy river otter',
     greeting:
       'Splish-splash! I am Puddle the Otter! Ready for giggles and bubbles?',
     eggPrimary: '#BCEEF6',
     eggSpot: '#F4977C',
     accentColor: '#38B6D8',
+  },
+  {
+    id: 'clover',
+    name: 'Clover',
+    species: 'Panda',
+    eggLabel: 'Mystery Egg #4',
+    cost: 280,
+    tier: 'mystery',
+    tagline: 'Snuggly bamboo panda',
+    greeting:
+      'Munch-munch yay! I am Clover the Panda! Want to roll and giggle with me?',
+    eggPrimary: '#E4F7EA',
+    eggSpot: '#3A3A3A',
+    accentColor: '#58C472',
+  },
+  {
+    id: 'luma',
+    name: 'Luma',
+    species: 'Unicorn',
+    eggLabel: 'Golden Mystery Egg',
+    cost: 380,
+    tier: 'legendary',
+    tagline: 'Magical golden-horn unicorn',
+    greeting:
+      'Sparkle-neigh! I am Luma the Unicorn! Let us make rainbow magic together!',
+    eggPrimary: '#FFF0B3',
+    eggSpot: '#FF9ED6',
+    accentColor: '#F5B83D',
   },
 ] as const;
 
@@ -172,19 +192,26 @@ export const PET_VOICE_PROFILES: Record<PetId, PetVoiceProfile> = {
     mimicPlaybackRate: 1.28,
     geminiVoiceName: 'Fenrir',
   },
-  luma: {
-    petId: 'luma',
-    pitchOffset: 0.06,
-    rateOffset: -0.04,
-    mimicPlaybackRate: 1.42,
-    geminiVoiceName: 'Zephyr',
-  },
   puddle: {
     petId: 'puddle',
     pitchOffset: -0.03,
     rateOffset: 0.05,
     mimicPlaybackRate: 1.33,
     geminiVoiceName: 'Aoede',
+  },
+  clover: {
+    petId: 'clover',
+    pitchOffset: -0.05,
+    rateOffset: -0.05,
+    mimicPlaybackRate: 1.31,
+    geminiVoiceName: 'Charon',
+  },
+  luma: {
+    petId: 'luma',
+    pitchOffset: 0.06,
+    rateOffset: -0.04,
+    mimicPlaybackRate: 1.42,
+    geminiVoiceName: 'Zephyr',
   },
 };
 
@@ -202,7 +229,8 @@ export type SpeciesToyId =
   | 'carrot_rattle'
   | 'squeaky_bone'
   | 'star_wand_toy'
-  | 'shell_ball';
+  | 'shell_ball'
+  | 'bamboo_ball';
 
 export interface SpeciesToyDef {
   id: SpeciesToyId;
@@ -237,21 +265,21 @@ export const ROOM_THEME_CATALOG: readonly RoomThemePackDef[] = [
     id: 'pastel_cloud',
     label: 'Cloud Castle',
     tagline: 'Dreamy pastel skies',
-    cost: 120,
+    cost: 75,
     accent: '#F48A9E',
   },
   {
     id: 'rainbow_meadow',
     label: 'Rainbow Meadow',
     tagline: 'Sunny pastel blooms',
-    cost: 180,
+    cost: 110,
     accent: '#58C472',
   },
   {
     id: 'starlight_palace',
     label: 'Starlight Palace',
     tagline: 'Twinkling golden glow',
-    cost: 220,
+    cost: 140,
     accent: '#8B72D6',
   },
 ] as const;
@@ -271,21 +299,21 @@ export const FUN_SHOP_CATALOG: readonly FunUpgradeDef[] = [
     id: 'sparkle_treats',
     label: 'Sparkle Treats',
     tagline: 'Glittering yummy snacks',
-    cost: 90,
+    cost: 60,
     accent: '#F5B83D',
   },
   {
     id: 'disco_wand',
     label: 'Disco Bubble Wand',
     tagline: 'Rainbow bath bubbles',
-    cost: 140,
+    cost: 85,
     accent: '#38B6D8',
   },
   {
     id: 'rainbow_trail',
     label: 'Drag-Trail Sparkles',
     tagline: 'Starry magic drag trail',
-    cost: 160,
+    cost: 100,
     accent: '#FF7EB6',
   },
 ] as const;
@@ -302,6 +330,7 @@ export interface PetSaveState {
   activeRoomTheme: string;
   unlockedTrails: string[];
   activeTrail: string;
+  lastDailyGiftDate?: string;
   totalInteractions: number;
   lastSavedAt: number;
 }
@@ -462,7 +491,36 @@ export const SPECIES_FAVORITE_SNACKS: Record<PetId, readonly SnackItem[]> = {
       accentColor: '#4BA87A',
     },
   ],
+  clover: [
+    {
+      id: 'bamboo_cookie',
+      name: 'Bamboo Cookie',
+      hungerBoost: 26,
+      happinessBoost: 14,
+      cost: 0,
+      accentColor: '#58C472',
+    },
+    {
+      id: 'berry_bun',
+      name: 'Berry Bun',
+      hungerBoost: 25,
+      happinessBoost: 15,
+      cost: 0,
+      accentColor: '#FF7EB6',
+    },
+  ],
 };
+
+export function isFavoriteSnackForPet(
+  petId: string | undefined,
+  snackId: string
+): boolean {
+  const favorites =
+    petId && petId in SPECIES_FAVORITE_SNACKS
+      ? SPECIES_FAVORITE_SNACKS[petId as PetId]
+      : SPECIES_FAVORITE_SNACKS.pip;
+  return favorites.some((s) => s.id === snackId);
+}
 
 export function getFoodsForPet(petId?: string): readonly SnackItem[] {
   const favorites =
@@ -498,6 +556,11 @@ export const PET_TOY_LOADOUTS: Record<PetId, readonly SpeciesToyDef[]> = {
     { id: 'ring_toss', name: 'Ring Toss', color: '#2BA89E', variant: 'toss' },
     { id: 'soft_plushie', name: 'Soft Plushie', color: '#9D7DE0', variant: 'cuddle' },
   ],
+  clover: [
+    { id: 'bamboo_ball', name: 'Bamboo Ball', color: '#58C472', variant: 'bounce' },
+    { id: 'ring_toss', name: 'Ring Toss', color: '#2BA89E', variant: 'toss' },
+    { id: 'soft_plushie', name: 'Soft Plushie', color: '#9D7DE0', variant: 'cuddle' },
+  ],
 };
 
 export function getToysForPet(petId?: string): readonly SpeciesToyDef[] {
@@ -528,7 +591,7 @@ export const WARDROBE_CATALOG: readonly WardrobeItem[] = [
     id: 'wizard_hat',
     name: 'Storybook Wizard Hat',
     slot: 'head',
-    cost: 50,
+    cost: 45,
     description: 'A periwinkle pointed cap dotted with little stars.',
     accentColor: '#7E6BC4',
   },
@@ -737,6 +800,11 @@ export function migratePetSaveState(
     activeRoomTheme,
     unlockedTrails,
     activeTrail,
+    lastDailyGiftDate:
+      typeof parsed.lastDailyGiftDate === 'string' &&
+      /^\d{4}-\d{2}-\d{2}$/.test(parsed.lastDailyGiftDate)
+        ? parsed.lastDailyGiftDate
+        : undefined,
     totalInteractions:
       typeof parsed.totalInteractions === 'number' &&
       Number.isFinite(parsed.totalInteractions)
@@ -801,22 +869,77 @@ export interface CareActionResult {
   actionSummary: string;
 }
 
+export const CARE_COIN_REWARDS = {
+  feed: 12,
+  feedFavorite: 18,
+  washScrub: 4,
+  bathRinse: 15,
+  play: 10,
+  tickle: 6,
+  tickleCombo: 20,
+  dance: 10,
+  cleanup: 25,
+  lullaby: 15,
+  pat: 4,
+  boop: 4,
+} as const;
+
+export function getTodayDateKey(date: Date = new Date()): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export function canClaimDailyGift(
+  state: Pick<PetSaveState, 'lastDailyGiftDate'>,
+  todayKey: string = getTodayDateKey()
+): boolean {
+  return Boolean(todayKey) && state.lastDailyGiftDate !== todayKey;
+}
+
+export function claimDailyGift(
+  state: PetSaveState,
+  todayKey: string = getTodayDateKey(),
+  rng: () => number = Math.random
+): { state: PetSaveState; claimed: boolean; coinsAwarded: number } {
+  if (!canClaimDailyGift(state, todayKey)) {
+    return { state, claimed: false, coinsAwarded: 0 };
+  }
+  const clampedRng = Math.max(0, Math.min(0.999999, rng()));
+  const coinsAwarded = 40 + Math.floor(clampedRng * 36); // 40–75 inclusive
+  return {
+    state: {
+      ...state,
+      coins: state.coins + coinsAwarded,
+      lastDailyGiftDate: todayKey,
+    },
+    claimed: true,
+    coinsAwarded,
+  };
+}
+
 export function applyCareAction(
   meters: CareMeters,
   action: CareActionType,
-  snack?: SnackItem
+  snack?: SnackItem,
+  petId?: string
 ): CareActionResult {
   switch (action) {
     case 'feed': {
       const hBoost = snack ? snack.hungerBoost : 24;
       const hapBoost = snack ? snack.happinessBoost : 8;
+      const isFav =
+        snack && petId ? isFavoriteSnackForPet(petId, snack.id) : false;
       return {
         meters: {
           ...meters,
           hunger: clampMeter(meters.hunger + hBoost),
           happiness: clampMeter(meters.happiness + hapBoost),
         },
-        coinsEarned: 4,
+        coinsEarned: isFav
+          ? CARE_COIN_REWARDS.feedFavorite
+          : CARE_COIN_REWARDS.feed,
         emotion: 'happy',
         animationCue: 'eat',
         actionSummary: snack ? `Fed ${snack.name}` : 'Fed a yummy snack',
@@ -829,7 +952,7 @@ export function applyCareAction(
           hygiene: clampMeter(meters.hygiene + 18),
           happiness: clampMeter(meters.happiness + 8),
         },
-        coinsEarned: 4,
+        coinsEarned: CARE_COIN_REWARDS.washScrub,
         emotion: 'happy',
         animationCue: 'wash',
         actionSummary: 'Gave a quick sparkly wash',
@@ -841,7 +964,7 @@ export function applyCareAction(
           hygiene: clampMeter(meters.hygiene + 28),
           happiness: clampMeter(meters.happiness + 10),
         },
-        coinsEarned: 5,
+        coinsEarned: CARE_COIN_REWARDS.bathRinse,
         emotion: 'excited',
         animationCue: 'wash',
         actionSummary: 'Gave a bubbly bath',
@@ -854,7 +977,7 @@ export function applyCareAction(
           energy: clampMeter(meters.energy + 30),
           happiness: clampMeter(meters.happiness + 6),
         },
-        coinsEarned: 4,
+        coinsEarned: CARE_COIN_REWARDS.lullaby,
         emotion: 'sleepy',
         animationCue: 'sleep',
         actionSummary: 'Tucked in for cozy sleep',
@@ -866,7 +989,7 @@ export function applyCareAction(
           happiness: clampMeter(meters.happiness + 18),
           energy: clampMeter(meters.energy - 5),
         },
-        coinsEarned: 5,
+        coinsEarned: CARE_COIN_REWARDS.play,
         emotion: 'excited',
         animationCue: 'play',
         actionSummary: 'Played together',
@@ -878,7 +1001,7 @@ export function applyCareAction(
           happiness: clampMeter(meters.happiness + 14),
           energy: clampMeter(meters.energy - 2),
         },
-        coinsEarned: 3,
+        coinsEarned: CARE_COIN_REWARDS.tickle,
         emotion: 'silly',
         animationCue: 'giggle',
         actionSummary: 'Tickled tummy',
@@ -889,7 +1012,7 @@ export function applyCareAction(
           ...meters,
           happiness: clampMeter(meters.happiness + 12),
         },
-        coinsEarned: 2,
+        coinsEarned: CARE_COIN_REWARDS.pat,
         emotion: 'happy',
         animationCue: 'jump_happy',
         actionSummary: 'Gave gentle head pats',
@@ -900,7 +1023,7 @@ export function applyCareAction(
           ...meters,
           happiness: clampMeter(meters.happiness + 9),
         },
-        coinsEarned: 2,
+        coinsEarned: CARE_COIN_REWARDS.boop,
         emotion: 'silly',
         animationCue: 'giggle',
         actionSummary: 'Booped nose',
@@ -912,7 +1035,7 @@ export function applyCareAction(
           happiness: clampMeter(meters.happiness + 18),
           energy: clampMeter(meters.energy - 6),
         },
-        coinsEarned: 6,
+        coinsEarned: CARE_COIN_REWARDS.dance,
         emotion: 'excited',
         animationCue: 'dance',
         actionSummary: 'Danced together',

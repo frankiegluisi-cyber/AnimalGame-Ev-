@@ -88,6 +88,14 @@ function PetPosterMotif({
           <path d="M16 33 A8 8 0 0 1 32 33" fill="none" stroke={accent} strokeWidth="4.5" strokeLinecap="round" />
         </>
       )}
+      {motif === 'bamboo' && (
+        <>
+          <path d="M24 40 V12" stroke="#4BA87A" strokeWidth="5" strokeLinecap="round" />
+          <path d="M20 22 H28 M20 31 H28" stroke="#2D231E" strokeWidth="2" strokeLinecap="round" />
+          <path d="M24 18 C16 13, 12 18, 18 22 Z" fill="#58C472" stroke="#2D231E" strokeWidth="1.8" />
+          <path d="M24 26 C32 21, 36 26, 30 30 Z" fill="#58C472" stroke="#2D231E" strokeWidth="1.8" />
+        </>
+      )}
     </svg>
   );
 }
@@ -131,6 +139,15 @@ function PetThemedRug({
           <path d="M62 46 H218" stroke={primary} strokeWidth="4" strokeLinecap="round" opacity="0.65" />
         </>
       )}
+      {pattern === 'dots' && (
+        <>
+          <circle cx="90" cy="36" r="4" fill={primary} />
+          <circle cx="140" cy="34" r="4.5" fill={primary} />
+          <circle cx="190" cy="36" r="4" fill={primary} />
+          <circle cx="115" cy="46" r="3.5" fill={primary} />
+          <circle cx="165" cy="46" r="3.5" fill={primary} />
+        </>
+      )}
     </svg>
   );
 }
@@ -140,6 +157,7 @@ function FloatingMotifGlyph({ style, accent }: { style: FloatingPropStyle; accen
   if (style === 'petal') return <span style={{ color: accent }}>✿</span>;
   if (style === 'moon') return <span style={{ color: accent }}>☾</span>;
   if (style === 'bubble') return <span style={{ color: accent }}>○</span>;
+  if (style === 'leaf') return <span style={{ color: accent }}>🍃</span>;
   return <span style={{ color: accent }}>✦</span>;
 }
 

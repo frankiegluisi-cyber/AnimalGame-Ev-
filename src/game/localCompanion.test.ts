@@ -56,13 +56,13 @@ test('generateLocalReply gently nudges when hunger or hygiene is below 30', () =
   assert.equal(dirty.suggestedMode, 'bath');
 });
 
-test('getTickleReaction returns distinct whimsical lines, cues, and +5 coins for all 5 funny spots', () => {
+test('getTickleReaction returns distinct whimsical lines, cues, and +6 coins for all 5 funny spots', () => {
   assert.ok(getTickleReaction('belly').spoken.toLowerCase().includes('wiggle-jiggles'));
   assert.ok(getTickleReaction('ears').spoken.toLowerCase().includes('boing'));
   assert.ok(getTickleReaction('nose').spoken.toLowerCase().includes('boop-a-doop'));
   assert.ok(getTickleReaction('paws').spoken.toLowerCase().includes('dancey'));
   assert.equal(getTickleReaction('head').cue, 'purr');
-  assert.equal(getTickleReaction('belly').coins, 5);
+  assert.equal(getTickleReaction('belly').coins, 6);
   assert.ok(getTickleComboLine(1).length > 10);
 });
 

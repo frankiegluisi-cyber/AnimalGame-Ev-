@@ -267,6 +267,24 @@ export function FoodArtwork({
       </svg>
     );
   }
+  if (id === 'bamboo_cookie') {
+    return (
+      <svg viewBox="0 0 64 64" className={className} aria-hidden="true">
+        <circle cx="32" cy="34" r="19" fill="#9CE5A7" stroke="#2D231E" strokeWidth="3.2" />
+        <path d="M24 22 V46 M40 22 V46" stroke="#4BA87A" strokeWidth="3.5" strokeLinecap="round" />
+        <circle cx="32" cy="34" r="4" fill="#58C472" stroke="#2D231E" strokeWidth="2" />
+      </svg>
+    );
+  }
+  if (id === 'berry_bun') {
+    return (
+      <svg viewBox="0 0 64 64" className={className} aria-hidden="true">
+        <ellipse cx="32" cy="37" rx="21" ry="15" fill="#FFFDF7" stroke="#2D231E" strokeWidth="3.2" />
+        <path d="M16 32 Q32 22 48 32" fill="#FF9EB5" stroke="#2D231E" strokeWidth="2.4" />
+        <circle cx="32" cy="22" r="5" fill="#F4715E" stroke="#2D231E" strokeWidth="2.2" />
+      </svg>
+    );
+  }
   return (
     <svg viewBox="0 0 64 64" className={className} aria-hidden="true">
       <rect x="19" y="18" width="26" height="36" rx="6" fill="#FFFDF7" stroke="#2D231E" strokeWidth="3.2" />
@@ -414,6 +432,16 @@ export function ToySvg({
         <path d="M20 38 C20 22, 44 22, 44 38 Z" fill="#FFB8D4" stroke="#2D231E" strokeWidth="2.4" />
         <path d="M32 24 V38 M26 26 L30 38 M38 26 L34 38" stroke="#2D231E" strokeWidth="1.8" strokeLinecap="round" />
         <ellipse cx="22" cy="18" rx="4.5" ry="2.5" transform="rotate(-28 22 18)" fill="#FFFFFF" opacity="0.72" />
+      </svg>
+    );
+  }
+  if (id === 'bamboo_ball') {
+    return (
+      <svg viewBox="0 0 64 64" className={className} aria-hidden="true">
+        <ellipse cx="32" cy="56" rx="16" ry="3.5" fill="#2D231E" opacity="0.16" />
+        <circle cx="32" cy="31" r="22" fill="#8BE398" stroke="#2D231E" strokeWidth="3.2" />
+        <path d="M18 22 Q32 32 46 22 M18 40 Q32 30 46 40" fill="none" stroke="#36874B" strokeWidth="3" strokeLinecap="round" />
+        <circle cx="32" cy="31" r="4.5" fill="#FFE066" stroke="#2D231E" strokeWidth="2" />
       </svg>
     );
   }

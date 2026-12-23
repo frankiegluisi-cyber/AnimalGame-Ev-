@@ -1,5 +1,5 @@
 export const CLEANUP_SNAP_RADIUS_PX = 72;
-export const CLEANUP_COMPLETION_COINS = 15;
+export const CLEANUP_COMPLETION_COINS = 25;
 
 /**
  * Safe playfield bounds (percentage of viewport) guaranteed clear of:

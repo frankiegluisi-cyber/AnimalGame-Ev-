@@ -119,6 +119,23 @@ const PET_PALETTES: Record<PetId, PetPalette> = {
     noseHighlight: '#8C6A58',
     eyelid: '#A67856',
   },
+  clover: {
+    furLight: '#FFFFFF',
+    furMid: '#F6F5F0',
+    furDark: '#E2DFD6',
+    bellyLight: '#FFFFFF',
+    bellyDark: '#EFECE4',
+    earInnerTop: '#4A4644',
+    earInnerBot: '#2E2B2A',
+    foot: '#2E2B2A',
+    footPad: '#FFD8E2',
+    tuft: '#2E2B2A',
+    muzzle: '#FFFFFF',
+    cheek: '#FF9EB5',
+    nose: '#2D231E',
+    noseHighlight: '#6E6662',
+    eyelid: '#F6F5F0',
+  },
 };
 
 export type EatingBiteStage = 0 | 1 | 2 | 3;
@@ -1633,7 +1650,7 @@ export const PipCharacterRig: React.FC<PipCharacterRigProps> = ({
               e.stopPropagation();
               onTapPlayedToy?.(activePlayedToy, e.clientX, e.clientY);
             }}
-            className={`pointer-events-auto touch-manipulation cursor-pointer select-none absolute z-25 will-change-transform drop-shadow-[0_6px_10px_rgba(45,35,30,0.28)] focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-[#FFD44A] ${
+            className={`pointer-events-auto touch-manipulation cursor-pointer select-none absolute z-25 drop-shadow-[0_6px_10px_rgba(45,35,30,0.28)] focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-[#FFD44A] ${
               activePlayedToy.settled
                 ? activePlayedToy.variant === 'bounce'
                   ? 'bottom-[8%] left-[1%] w-20 h-20 sm:w-24 sm:h-24 p-2 rounded-full flex items-center justify-center bg-[#FFFDF7]/25 hover:bg-[#FFFDF7]/45 active:scale-95 transition-transform'
@@ -1719,6 +1736,7 @@ export const PipCharacterRig: React.FC<PipCharacterRigProps> = ({
 
         <svg
           viewBox="0 0 400 410"
+          shapeRendering="geometricPrecision"
           className="w-full h-full overflow-visible"
           role="img"
           aria-label={`${petName} the virtual pet feeling ${emotion}`}
@@ -1743,6 +1761,42 @@ export const PipCharacterRig: React.FC<PipCharacterRigProps> = ({
               <stop offset="100%" stopColor="#1B100B" />
             </radialGradient>
           </defs>
+
+          {/* Luma Unicorn Signature Rainbow & Magic Star Dust Aura (Free, Strictly Behind Body) */}
+          {petId === 'luma' && (
+            <g data-testid="luma-rainbow-aura" opacity="0.88">
+              <path
+                d="M72 230 A134 134 0 0 1 328 230"
+                fill="none"
+                stroke="#FF9ED6"
+                strokeWidth="7"
+                strokeLinecap="round"
+                opacity="0.45"
+              />
+              <path
+                d="M84 234 A122 122 0 0 1 316 234"
+                fill="none"
+                stroke="#FFE066"
+                strokeWidth="6"
+                strokeLinecap="round"
+                opacity="0.45"
+              />
+              <path
+                d="M96 238 A110 110 0 0 1 304 238"
+                fill="none"
+                stroke="#7BE3D9"
+                strokeWidth="5.5"
+                strokeLinecap="round"
+                opacity="0.45"
+              />
+              <g className="animate-spot-twinkle">
+                <path d="M68 158 l4 8 8 4 -8 4 -4 8 -4 -8 -8 -4 8 -4z" fill="#FFD44A" />
+                <path d="M332 146 l3 6 6 3 -6 3 -3 6 -3 -6 -6 -3 6 -3z" fill="#FF9ED6" />
+                <circle cx="92" cy="96" r="4" fill="#FFE066" />
+                <circle cx="308" cy="94" r="4" fill="#7BE3D9" />
+              </g>
+            </g>
+          )}
 
           {/* Soft grounded shadow on rug */}
           <ellipse
@@ -1820,8 +1874,24 @@ export const PipCharacterRig: React.FC<PipCharacterRigProps> = ({
                     strokeWidth="6"
                     strokeLinecap="round"
                   />
+                  <path
+                    d="M266 254 C290 252, 304 232, 304 208"
+                    fill="none"
+                    stroke="#7BE3D9"
+                    strokeWidth="4.5"
+                    strokeLinecap="round"
+                  />
                   <circle cx="314" cy="198" r="5" fill="#FFF7CC" />
                 </g>
+              ) : petId === 'clover' ? (
+                <circle
+                  cx="274"
+                  cy="274"
+                  r="18"
+                  fill="#2E2B2A"
+                  stroke="#3A261B"
+                  strokeWidth="4.2"
+                />
               ) : petId === 'puddle' ? (
                 <g>
                   <path
@@ -1907,7 +1977,7 @@ export const PipCharacterRig: React.FC<PipCharacterRigProps> = ({
             <g ref={leftArmRef}>
               <path
                 d="M148 232 C116 244, 108 274, 126 286 C140 295, 158 282, 162 260"
-                fill="url(#furMain)"
+                fill={petId === 'clover' ? '#2E2B2A' : 'url(#furMain)'}
                 stroke="#3A261B"
                 strokeWidth="4.5"
                 strokeLinecap="round"
@@ -1918,7 +1988,7 @@ export const PipCharacterRig: React.FC<PipCharacterRigProps> = ({
             <g ref={rightArmRef}>
               <path
                 d="M252 232 C284 244, 292 274, 274 286 C260 295, 242 282, 238 260"
-                fill="url(#furMain)"
+                fill={petId === 'clover' ? '#2E2B2A' : 'url(#furMain)'}
                 stroke="#3A261B"
                 strokeWidth="4.5"
                 strokeLinecap="round"
@@ -2016,6 +2086,18 @@ export const PipCharacterRig: React.FC<PipCharacterRigProps> = ({
                     strokeWidth="4.5"
                     strokeLinejoin="round"
                   />
+                ) : petId === 'clover' ? (
+                  <>
+                    <circle
+                      cx="128"
+                      cy="108"
+                      r="25"
+                      fill="#2E2B2A"
+                      stroke="#3A261B"
+                      strokeWidth="4.5"
+                    />
+                    <circle cx="130" cy="110" r="11" fill="#4A4644" />
+                  </>
                 ) : petId === 'puddle' ? (
                   <>
                     <circle
@@ -2069,6 +2151,18 @@ export const PipCharacterRig: React.FC<PipCharacterRigProps> = ({
                     strokeWidth="4.5"
                     strokeLinejoin="round"
                   />
+                ) : petId === 'clover' ? (
+                  <>
+                    <circle
+                      cx="272"
+                      cy="108"
+                      r="25"
+                      fill="#2E2B2A"
+                      stroke="#3A261B"
+                      strokeWidth="4.5"
+                    />
+                    <circle cx="270" cy="110" r="11" fill="#4A4644" />
+                  </>
                 ) : petId === 'puddle' ? (
                   <>
                     <circle
@@ -2098,38 +2192,55 @@ export const PipCharacterRig: React.FC<PipCharacterRigProps> = ({
                 )}
               </g>
 
-              {/* Soft Rounded Head + Cheek Tufts */}
+              {/* Soft Rounded Head + Cheek Tufts (Luma gets gleaming gold outline) */}
+              {petId === 'luma' && (
+                <path
+                  d="M116 170 C114 124, 148 98, 200 98 C252 98, 286 124, 284 170 C292 178, 290 194, 278 202 C266 224, 238 234, 200 234 C162 234, 134 224, 122 202 C110 194, 108 178, 116 170 Z"
+                  fill="none"
+                  stroke="#FFD44A"
+                  strokeWidth="10"
+                  strokeLinejoin="round"
+                  opacity="0.7"
+                />
+              )}
               <path
                 d="M116 170 C114 124, 148 98, 200 98 C252 98, 286 124, 284 170 C292 178, 290 194, 278 202 C266 224, 238 234, 200 234 C162 234, 134 224, 122 202 C110 194, 108 178, 116 170 Z"
                 fill="url(#furMain)"
-                stroke="#3A261B"
+                stroke={petId === 'luma' ? '#B87412' : '#3A261B'}
                 strokeWidth="4.5"
                 strokeLinejoin="round"
               />
 
-              {/* Forehead Tuft / Unicorn Horn for Luma */}
+              {/* Forehead Tuft / Spiraling Gold Unicorn Horn + Rainbow Mane for Luma */}
               {petId === 'luma' ? (
                 <g>
                   <path
-                    d="M188 102 L200 44 L212 102 Z"
+                    d="M187 102 L200 40 L213 102 Z"
                     fill="#FFD44A"
                     stroke="#3A261B"
                     strokeWidth="4"
                     strokeLinejoin="round"
                   />
                   <path
-                    d="M193 84 L207 76 M195 68 L205 62"
+                    d="M192 88 L208 79 M194 74 L206 67 M196 60 L204 55"
                     stroke="#FFF9D6"
-                    strokeWidth="3"
+                    strokeWidth="3.2"
                     strokeLinecap="round"
                   />
                   <path
-                    d="M174 106 Q188 90 200 104 Q212 90 226 106"
+                    d="M166 108 Q182 88 198 104 Q214 88 234 108"
                     fill="#FF9ED6"
                     stroke="#3A261B"
                     strokeWidth="3.5"
                     strokeLinecap="round"
                     strokeLinejoin="round"
+                  />
+                  <path
+                    d="M178 106 Q191 95 202 106 Q213 95 224 106"
+                    fill="none"
+                    stroke="#7BE3D9"
+                    strokeWidth="4.5"
+                    strokeLinecap="round"
                   />
                 </g>
               ) : (
@@ -2149,6 +2260,14 @@ export const PipCharacterRig: React.FC<PipCharacterRigProps> = ({
                 fill={palette.muzzle}
               />
 
+              {/* Neat Fox Whiskers for Pip */}
+              {petId === 'pip' && (
+                <g stroke="#3A261B" strokeWidth="2.2" strokeLinecap="round" opacity="0.58">
+                  <path d="M126 188 L146 190 M124 197 L146 196" />
+                  <path d="M274 188 L254 190 M276 197 L254 196" />
+                </g>
+              )}
+
               {/* Cute Otter Whiskers for Puddle */}
               {petId === 'puddle' && (
                 <g stroke="#3A261B" strokeWidth="2.4" strokeLinecap="round" opacity="0.65">
@@ -2166,6 +2285,39 @@ export const PipCharacterRig: React.FC<PipCharacterRigProps> = ({
                   ry="26"
                   fill="#D28B34"
                   opacity="0.58"
+                />
+              )}
+
+              {/* Bold Panda Eye Patches for Clover */}
+              {petId === 'clover' && (
+                <g>
+                  <ellipse
+                    cx="164"
+                    cy="167"
+                    rx="27"
+                    ry="25"
+                    transform="rotate(-14 164 167)"
+                    fill="#2E2B2A"
+                  />
+                  <ellipse
+                    cx="236"
+                    cy="167"
+                    rx="27"
+                    ry="25"
+                    transform="rotate(14 236 167)"
+                    fill="#2E2B2A"
+                  />
+                </g>
+              )}
+
+              {/* Starry Cheek Mark for Luma */}
+              {petId === 'luma' && (
+                <path
+                  d="M254 182 l2.5 5 5.5 2 -5.5 2 -2.5 5 -2.5 -5 -5.5 -2 5.5 -2z"
+                  fill="#FFD44A"
+                  stroke="#B87412"
+                  strokeWidth="1.4"
+                  strokeLinejoin="round"
                 />
               )}
 
@@ -2317,7 +2469,27 @@ export const PipCharacterRig: React.FC<PipCharacterRigProps> = ({
               />
               <ellipse cx="198" cy="184" rx="3" ry="1.6" fill={palette.noseHighlight} opacity="0.65" />
 
-              {/* Smile + Dynamic Lip-Sync / Chomp / Open-for-Food Mouth */}
+              {/* Smile + Species Tooth/Tongue Details + Dynamic Lip-Sync */}
+              {petId === 'mochi' && emotion !== 'hungry' && !isFoodHovering && (
+                <rect
+                  x="195"
+                  y="202"
+                  width="10"
+                  height="6"
+                  rx="2"
+                  fill="#FFFFFF"
+                  stroke="#3A261B"
+                  strokeWidth="2.2"
+                />
+              )}
+              {petId === 'biscuit' && emotion !== 'hungry' && emotion !== 'silly' && !isFoodHovering && (
+                <path
+                  d="M195 204 Q200 216 206 204 Z"
+                  fill="#FF8B94"
+                  stroke="#3A261B"
+                  strokeWidth="2.2"
+                />
+              )}
               <path
                 d={
                   emotion === 'hungry'

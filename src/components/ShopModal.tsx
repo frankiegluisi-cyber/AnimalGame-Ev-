@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Check, Home, Palette, PawPrint, Sparkles, Wand2, X } from 'lucide-react';
+import { Check, Crown, Home, Palette, PawPrint, Sparkles, Wand2, X } from 'lucide-react';
 import {
   FUN_SHOP_CATALOG,
   MYSTERY_PET_CATALOG,
@@ -32,35 +32,55 @@ interface ShopModalProps {
 export function MysteryEggSvg({
   primary,
   spot,
+  isLegendary = false,
   className = 'w-20 h-22 sm:w-22 sm:h-24',
 }: {
   primary: string;
   spot: string;
+  isLegendary?: boolean;
   className?: string;
 }) {
   return (
-    <svg viewBox="0 0 80 88" className={className} aria-hidden="true">
+    <svg
+      viewBox="0 0 80 88"
+      shapeRendering="geometricPrecision"
+      className={className}
+      aria-hidden="true"
+    >
       <ellipse cx="40" cy="80" rx="22" ry="5" fill="#2D231E" opacity="0.16" />
       <path
-        d="M40 8 C22 8, 12 34, 12 52 C12 70, 24 80, 40 80 C56 80, 68 70, 68 52 C68 34, 58 8, 40 8 Z"
+        d="M40 10 C22 10, 12 34, 12 52 C12 70, 24 80, 40 80 C56 80, 68 70, 68 52 C68 34, 58 10, 40 10 Z"
         fill={primary}
-        stroke="#2D231E"
+        stroke={isLegendary ? '#B87412' : '#2D231E'}
         strokeWidth="3.5"
       />
       <circle cx="27" cy="40" r="7" fill={spot} opacity="0.85" />
       <circle cx="53" cy="56" r="8" fill={spot} opacity="0.85" />
       <circle cx="31" cy="64" r="4.5" fill={spot} opacity="0.7" />
       <path
-        d="M28 22 Q34 15 41 16"
+        d="M28 24 Q34 17 41 18"
         stroke="#FFFFFF"
         strokeWidth="3.5"
         strokeLinecap="round"
         fill="none"
         opacity="0.75"
       />
+      {isLegendary && (
+        <>
+          <path
+            d="M28 14 L32 4 L40 10 L48 4 L52 14 Z"
+            fill="#FFD44A"
+            stroke="#2D231E"
+            strokeWidth="2.2"
+            strokeLinejoin="round"
+          />
+          <circle cx="15" cy="24" r="2.6" fill="#FFD44A" />
+          <circle cx="65" cy="26" r="2.6" fill="#FF9ED6" />
+        </>
+      )}
       <text
         x="40"
-        y="53"
+        y="54"
         textAnchor="middle"
         fill="#2D231E"
         fontSize="24"
@@ -82,23 +102,23 @@ export function PetAvatarPreview({
 }) {
   if (id === 'mochi') {
     return (
-      <svg viewBox="0 0 80 88" className={className} aria-hidden="true">
+      <svg viewBox="0 0 80 88" shapeRendering="geometricPrecision" className={className} aria-hidden="true">
         <path
-          d="M27 32 C18 10, 26 4, 34 18 C37 24, 36 30, 35 34 Z"
+          d="M27 32 C18 8, 26 3, 34 17 C37 24, 36 30, 35 34 Z"
           fill="#FFF3E8"
           stroke="#2D231E"
           strokeWidth="3"
           strokeLinejoin="round"
         />
-        <path d="M28 28 C23 16, 27 11, 32 20 Z" fill="#FFB5C5" />
+        <path d="M28 28 C23 15, 27 10, 32 19 Z" fill="#FFB5C5" />
         <path
-          d="M53 32 C62 10, 54 4, 46 18 C43 24, 44 30, 45 34 Z"
+          d="M53 32 C62 8, 54 3, 46 17 C43 24, 44 30, 45 34 Z"
           fill="#FFF3E8"
           stroke="#2D231E"
           strokeWidth="3"
           strokeLinejoin="round"
         />
-        <path d="M52 28 C57 16, 53 11, 48 20 Z" fill="#FFB5C5" />
+        <path d="M52 28 C57 15, 53 10, 48 19 Z" fill="#FFB5C5" />
         <circle cx="40" cy="52" r="24" fill="#FFF3E8" stroke="#2D231E" strokeWidth="3.2" />
         <ellipse cx="26" cy="58" rx="4.5" ry="2.8" fill="#FF9FB2" opacity="0.7" />
         <ellipse cx="54" cy="58" rx="4.5" ry="2.8" fill="#FF9FB2" opacity="0.7" />
@@ -107,6 +127,7 @@ export function PetAvatarPreview({
         <circle cx="49" cy="49" r="4" fill="#2D231E" />
         <circle cx="48" cy="47.5" r="1.4" fill="#FFFFFF" />
         <ellipse cx="40" cy="55" rx="3.2" ry="2.2" fill="#F48A9E" />
+        <rect x="37.5" y="61" width="5" height="3.2" rx="1" fill="#FFFFFF" stroke="#2D231E" strokeWidth="1.4" />
         <path d="M35 60 Q40 65 45 60" stroke="#2D231E" strokeWidth="2.6" strokeLinecap="round" fill="none" />
       </svg>
     );
@@ -114,7 +135,7 @@ export function PetAvatarPreview({
 
   if (id === 'biscuit') {
     return (
-      <svg viewBox="0 0 80 88" className={className} aria-hidden="true">
+      <svg viewBox="0 0 80 88" shapeRendering="geometricPrecision" className={className} aria-hidden="true">
         <path
           d="M19 36 C10 42, 10 62, 19 64 C25 65, 27 52, 26 42 Z"
           fill="#C97E36"
@@ -137,6 +158,7 @@ export function PetAvatarPreview({
         <circle cx="49" cy="47" r="4" fill="#2D231E" />
         <circle cx="48" cy="45.5" r="1.4" fill="#FFFFFF" />
         <ellipse cx="40" cy="54" rx="4" ry="2.8" fill="#3A261B" />
+        <path d="M37 62 Q40 69 43 62 Z" fill="#F4715E" stroke="#2D231E" strokeWidth="1.6" />
         <path d="M35 60 Q40 65 45 60" stroke="#2D231E" strokeWidth="2.6" strokeLinecap="round" fill="none" />
       </svg>
     );
@@ -144,14 +166,17 @@ export function PetAvatarPreview({
 
   if (id === 'luma') {
     return (
-      <svg viewBox="0 0 80 88" className={className} aria-hidden="true">
+      <svg viewBox="0 0 80 88" shapeRendering="geometricPrecision" className={className} aria-hidden="true">
         <path d="M21 38 L15 16 L33 27 Z" fill="#E3CEFB" stroke="#2D231E" strokeWidth="3" strokeLinejoin="round" />
         <path d="M59 38 L65 16 L47 27 Z" fill="#E3CEFB" stroke="#2D231E" strokeWidth="3" strokeLinejoin="round" />
-        <circle cx="40" cy="50" r="24" fill="#E3CEFB" stroke="#2D231E" strokeWidth="3.2" />
-        {/* Golden Unicorn Horn */}
-        <path d="M35 28 L40 6 L45 28 Z" fill="#FFD44A" stroke="#2D231E" strokeWidth="2.8" strokeLinejoin="round" />
-        <path d="M32 30 Q40 23 48 30" fill="#FF9ED6" stroke="#2D231E" strokeWidth="2.4" strokeLinecap="round" />
+        <circle cx="40" cy="50" r="24" fill="#E3CEFB" stroke="#B87412" strokeWidth="3.4" />
+        {/* Spiraling Golden Unicorn Horn & Pastel Rainbow Mane */}
+        <path d="M35 28 L40 5 L45 28 Z" fill="#FFD44A" stroke="#2D231E" strokeWidth="2.8" strokeLinejoin="round" />
+        <path d="M37 21 L43 17 M38 14 L42 12" stroke="#FFF9D6" strokeWidth="2" strokeLinecap="round" />
+        <path d="M28 31 Q35 21 41 29 Q47 21 53 31" fill="#FF9ED6" stroke="#2D231E" strokeWidth="2.2" strokeLinecap="round" />
+        <path d="M34 29 Q40 24 46 29" stroke="#7BE3D9" strokeWidth="3" strokeLinecap="round" fill="none" />
         <ellipse cx="40" cy="58" rx="12" ry="8.5" fill="#FFFDFB" />
+        <circle cx="25" cy="56" r="2" fill="#FFD44A" />
         <circle cx="31" cy="47" r="4" fill="#2D231E" />
         <circle cx="30" cy="45.5" r="1.4" fill="#FFFFFF" />
         <circle cx="49" cy="47" r="4" fill="#2D231E" />
@@ -164,11 +189,11 @@ export function PetAvatarPreview({
 
   if (id === 'puddle') {
     return (
-      <svg viewBox="0 0 80 88" className={className} aria-hidden="true">
-        <circle cx="20" cy="34" r="9" fill="#A67856" stroke="#2D231E" strokeWidth="3" />
-        <circle cx="20" cy="34" r="4.5" fill="#F0C7A8" />
-        <circle cx="60" cy="34" r="9" fill="#A67856" stroke="#2D231E" strokeWidth="3" />
-        <circle cx="60" cy="34" r="4.5" fill="#F0C7A8" />
+      <svg viewBox="0 0 80 88" shapeRendering="geometricPrecision" className={className} aria-hidden="true">
+        <circle cx="19" cy="36" r="9" fill="#A67856" stroke="#2D231E" strokeWidth="3" />
+        <circle cx="19" cy="36" r="4.5" fill="#F0C7A8" />
+        <circle cx="61" cy="36" r="9" fill="#A67856" stroke="#2D231E" strokeWidth="3" />
+        <circle cx="61" cy="36" r="4.5" fill="#F0C7A8" />
         <circle cx="40" cy="50" r="24" fill="#A67856" stroke="#2D231E" strokeWidth="3.2" />
         <ellipse cx="40" cy="58" rx="14" ry="9.5" fill="#FFF5E4" />
         <path d="M22 57 L29 56 M22 61 L29 59 M58 57 L51 56 M58 61 L51 59" stroke="#2D231E" strokeWidth="1.8" strokeLinecap="round" opacity="0.7" />
@@ -182,13 +207,34 @@ export function PetAvatarPreview({
     );
   }
 
+  if (id === 'clover') {
+    return (
+      <svg viewBox="0 0 80 88" shapeRendering="geometricPrecision" className={className} aria-hidden="true">
+        <circle cx="21" cy="30" r="10" fill="#2E2B2A" stroke="#2D231E" strokeWidth="2.8" />
+        <circle cx="59" cy="30" r="10" fill="#2E2B2A" stroke="#2D231E" strokeWidth="2.8" />
+        <circle cx="40" cy="50" r="24" fill="#FFFFFF" stroke="#2D231E" strokeWidth="3.2" />
+        <ellipse cx="30" cy="47" rx="7.5" ry="6.5" transform="rotate(-14 30 47)" fill="#2E2B2A" />
+        <ellipse cx="50" cy="47" rx="7.5" ry="6.5" transform="rotate(14 50 47)" fill="#2E2B2A" />
+        <circle cx="31" cy="47" r="3" fill="#FFFFFF" />
+        <circle cx="31" cy="47" r="1.6" fill="#2D231E" />
+        <circle cx="49" cy="47" r="3" fill="#FFFFFF" />
+        <circle cx="49" cy="47" r="1.6" fill="#2D231E" />
+        <ellipse cx="24" cy="57" rx="4.2" ry="2.6" fill="#FF9EB5" opacity="0.75" />
+        <ellipse cx="56" cy="57" rx="4.2" ry="2.6" fill="#FF9EB5" opacity="0.75" />
+        <ellipse cx="40" cy="55" rx="3.8" ry="2.6" fill="#2D231E" />
+        <path d="M35 61 Q40 65 45 61" stroke="#2D231E" strokeWidth="2.6" strokeLinecap="round" fill="none" />
+      </svg>
+    );
+  }
+
   // Pip the orange fox-kit
   return (
-    <svg viewBox="0 0 80 88" className={className} aria-hidden="true">
+    <svg viewBox="0 0 80 88" shapeRendering="geometricPrecision" className={className} aria-hidden="true">
       <path d="M20 38 L15 16 L33 27 Z" fill="#F59656" stroke="#2D231E" strokeWidth="3" strokeLinejoin="round" />
       <path d="M60 38 L65 16 L47 27 Z" fill="#F59656" stroke="#2D231E" strokeWidth="3" strokeLinejoin="round" />
       <circle cx="40" cy="50" r="24" fill="#F59656" stroke="#2D231E" strokeWidth="3.2" />
       <path d="M22 55 C28 48, 52 48, 58 55 C55 67, 46 72, 40 72 C34 72, 25 67, 22 55 Z" fill="#FFF8EC" />
+      <path d="M18 55 L26 54 M18 59 L26 57 M62 55 L54 54 M62 59 L54 57" stroke="#2D231E" strokeWidth="1.7" strokeLinecap="round" opacity="0.65" />
       <circle cx="31" cy="47" r="4" fill="#2D231E" />
       <circle cx="30" cy="45.5" r="1.4" fill="#FFFFFF" />
       <circle cx="49" cy="47" r="4" fill="#2D231E" />
@@ -340,13 +386,14 @@ export const ShopModal: React.FC<ShopModalProps> = ({
           </button>
         </div>
 
-        {/* TAB 1: PETS (Pip + 4 Mystery Eggs) */}
+        {/* TAB 1: PETS (Pip + Mystery Eggs + Legendary Golden Unicorn) */}
         {activeTab === 'pets' && (
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 sm:gap-3">
             {MYSTERY_PET_CATALOG.map((pet) => {
               const isUnlocked =
                 pet.id === 'pip' || unlockedPetIds.includes(pet.id);
               const isActive = activePetId === pet.id;
+              const isLegendary = pet.tier === 'legendary';
               const canAfford = coins >= pet.cost;
               const isWiggling = wiggleId === pet.id;
 
@@ -357,23 +404,44 @@ export const ShopModal: React.FC<ShopModalProps> = ({
                   data-testid={`shop-pet-card-${pet.id}`}
                   data-unlocked={isUnlocked ? 'true' : 'false'}
                   onClick={() => handleCardPress(pet)}
-                  className={`relative flex flex-col items-center justify-between gap-2 p-3 rounded-[24px] border-[3px] border-[#2D231E] text-center transition-all duration-150 cursor-pointer touch-manipulation select-none active:scale-95 ${
-                    isActive
-                      ? 'bg-[#E6FAF7] shadow-[0_5px_0_#2D231E] ring-4 ring-[#2BA89E]/45'
-                      : isUnlocked
-                        ? 'bg-[#FAF2E3] shadow-[0_4px_0_#2D231E] hover:bg-[#F5E7CE]'
-                        : canAfford
-                          ? 'bg-[#FFF7DC] shadow-[0_4px_0_#2D231E] ring-3 ring-[#FFD44A]/70 hover:bg-[#FFF0BD]'
-                          : 'bg-[#F5EFE6] shadow-[0_4px_0_#2D231E] opacity-92'
+                  className={`relative overflow-hidden flex flex-col items-center justify-between gap-2 p-3 rounded-[24px] border-[3px] text-center transition-all duration-150 cursor-pointer touch-manipulation select-none active:scale-95 ${
+                    isLegendary
+                      ? isActive
+                        ? 'border-[#B87412] bg-gradient-to-b from-[#FFFDF0] via-[#FFF6D1] to-[#FFECB0] ring-4 ring-[#FFD44A] shadow-[0_0_24px_rgba(255,212,74,0.85)]'
+                        : 'border-[#B87412] bg-gradient-to-b from-[#FFFDF0] via-[#FFF6D1] to-[#FFECB0] ring-4 ring-[#FFD44A] shadow-[0_0_24px_rgba(255,212,74,0.85)] hover:brightness-105'
+                      : isActive
+                        ? 'border-[#2D231E] bg-[#E6FAF7] shadow-[0_5px_0_#2D231E] ring-4 ring-[#2BA89E]/45'
+                        : isUnlocked
+                          ? 'border-[#2D231E] bg-[#FAF2E3] shadow-[0_4px_0_#2D231E] hover:bg-[#F5E7CE]'
+                          : canAfford
+                            ? 'border-[#2D231E] bg-[#FFF7DC] shadow-[0_4px_0_#2D231E] ring-3 ring-[#FFD44A]/70 hover:bg-[#FFF0BD]'
+                            : 'border-[#2D231E] bg-[#F5EFE6] shadow-[0_4px_0_#2D231E] opacity-92'
                   } ${isWiggling ? 'animate-snap-wiggle' : ''}`}
                 >
-                  <div className="flex items-center justify-center">
+                  {isLegendary && (
+                    <>
+                      <span
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-y-0 left-0 w-1/3 bg-gradient-to-r from-transparent via-white/60 to-transparent animate-gold-shimmer"
+                      />
+                      <span
+                        data-testid="legendary-pet-badge"
+                        className="relative z-10 inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#FFD44A] border-2 border-[#2D231E] font-display text-[10px] sm:text-[11px] font-black text-[#2D231E] shadow-xs"
+                      >
+                        <Crown className="w-3 h-3 text-[#B87412]" aria-hidden="true" />
+                        <span>TOP MYSTERY</span>
+                      </span>
+                    </>
+                  )}
+
+                  <div className="relative z-10 flex items-center justify-center">
                     {isUnlocked ? (
                       <PetAvatarPreview id={pet.id} className="w-18 h-20 sm:w-20 sm:h-22" />
                     ) : (
                       <MysteryEggSvg
                         primary={pet.eggPrimary}
                         spot={pet.eggSpot}
+                        isLegendary={isLegendary}
                         className="w-18 h-20 sm:w-20 sm:h-22"
                       />
                     )}

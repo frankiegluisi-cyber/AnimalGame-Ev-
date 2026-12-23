@@ -17,13 +17,14 @@ export const ALL_PET_THEME_IDS: readonly RoomPetThemeId[] = [
   'pip',
   'mochi',
   'biscuit',
-  'luma',
   'puddle',
+  'clover',
+  'luma',
 ] as const;
 
-export type PosterMotif = 'acorn' | 'carrot' | 'paw' | 'star' | 'rainbow';
-export type RugPattern = 'braided' | 'scallop' | 'gingham' | 'starry' | 'striped';
-export type FloatingPropStyle = 'sparkle' | 'petal' | 'heart' | 'moon' | 'bubble';
+export type PosterMotif = 'acorn' | 'carrot' | 'paw' | 'star' | 'rainbow' | 'bamboo';
+export type RugPattern = 'braided' | 'scallop' | 'gingham' | 'starry' | 'striped' | 'dots';
+export type FloatingPropStyle = 'sparkle' | 'petal' | 'heart' | 'moon' | 'bubble' | 'leaf';
 
 export type AmbientParticleKind =
   | 'sunbeam_mote'
@@ -446,6 +447,17 @@ export const PET_ROOM_OVERLAYS: Record<RoomPetThemeId, PetRoomOverlayTheme> = {
     rugPrimary: '#9FE6F2',
     rugSecondary: '#FFE3F0',
     floatingPropStyle: 'bubble',
+  },
+  clover: {
+    petId: 'clover',
+    wallHueTint: 'rgba(128, 224, 168, 0.10)',
+    trimAccent: '#4BA87A',
+    secondaryAccent: '#FFE066',
+    posterMotif: 'bamboo',
+    rugPattern: 'dots',
+    rugPrimary: '#A8E6C3',
+    rugSecondary: '#FFFDF7',
+    floatingPropStyle: 'leaf',
   },
 };
 

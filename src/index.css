@@ -538,6 +538,19 @@
   animation: crumbBurst 680ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
+@keyframes goldShimmerSweep {
+  0% {
+    transform: translateX(-140%) skewX(-18deg);
+  }
+  100% {
+    transform: translateX(260%) skewX(-18deg);
+  }
+}
+
+.animate-gold-shimmer {
+  animation: goldShimmerSweep 2.8s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-float-gentle,
   .animate-pop-in,
@@ -564,7 +577,8 @@
   .animate-water-ripple,
   .animate-shooting-star,
   .animate-bird-fly,
-  .animate-crumb-burst {
+  .animate-crumb-burst,
+  .animate-gold-shimmer {
     animation: none;
   }
 }

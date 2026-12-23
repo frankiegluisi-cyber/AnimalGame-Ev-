@@ -81,7 +81,7 @@ export const NurseryHatchView: React.FC<NurseryHatchViewProps> = ({
       aria-label={`Hatching ${pet.name}`}
       className="fixed inset-0 z-40 flex flex-col items-center justify-center p-4 pointer-events-auto"
     >
-      <div className="w-full max-w-md flex flex-col items-center text-center gap-4 rounded-[34px] bg-[#FFFDF7]/92 backdrop-blur-[3px] border-[3.5px] border-[#2D231E] shadow-[0_10px_0_#2D231E] p-6 sm:p-8 animate-pop-in">
+      <div className="w-full max-w-md flex flex-col items-center text-center gap-4 rounded-[34px] bg-[#FFFDF7]/96 border-[3.5px] border-[#2D231E] shadow-[0_10px_0_#2D231E] p-6 sm:p-8 animate-pop-in">
         {phase !== 'hatched' ? (
           <>
             <div className="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full bg-[#FFF4CC] border-2 border-[#2D231E] font-display text-xs sm:text-sm font-extrabold text-[#B87412]">
@@ -109,7 +109,8 @@ export const NurseryHatchView: React.FC<NurseryHatchViewProps> = ({
               <MysteryEggSvg
                 primary={pet.eggPrimary}
                 spot={pet.eggSpot}
-                className="w-36 h-40 sm:w-44 sm:h-48 drop-shadow-[0_8px_0_rgba(45,35,30,0.2)]"
+                isLegendary={pet.tier === 'legendary'}
+                className="w-36 h-40 sm:w-44 sm:h-48"
               />
               {phase === 'cracking' && (
                 <svg
@@ -164,7 +165,7 @@ export const NurseryHatchView: React.FC<NurseryHatchViewProps> = ({
               <div className="animate-pop-in">
                 <PetAvatarPreview
                   id={pet.id}
-                  className="w-36 h-40 sm:w-44 sm:h-48 drop-shadow-[0_6px_0_rgba(45,35,30,0.18)]"
+                  className="w-36 h-40 sm:w-44 sm:h-48"
                 />
               </div>
             </div>

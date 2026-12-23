@@ -12,6 +12,11 @@ import {
   type FunUpgradeId,
   type MysteryPetDef,
   type PetEmotion,
+  CARE_COIN_REWARDS,
+  canClaimDailyGift,
+  claimDailyGift,
+  getTodayDateKey,
+  isFavoriteSnackForPet,
   type PetId,
   type PetSaveState,
   type RoomScene,
@@ -449,15 +454,22 @@ export default function App() {
 
   // === REUSABLE FLYING "+X COINS" POP ANIMATION ===
   const awardCoins = useCallback(
-    (amount: number, originX?: number, originY?: number) => {
+    (
+      amount: number,
+      originX?: number,
+      originY?: number,
+      skipStateIncrement = false
+    ) => {
       if (amount <= 0) return;
       soundFx.playCoin();
 
-      setSaveState((prev) => ({
-        ...prev,
-        coins: prev.coins + amount,
-        totalInteractions: prev.totalInteractions + 1,
-      }));
+      if (!skipStateIncrement) {
+        setSaveState((prev) => ({
+          ...prev,
+          coins: prev.coins + amount,
+          totalInteractions: prev.totalInteractions + 1,
+        }));
+      }
 
       const fallback = getPipScreenCenter();
       const startX =
@@ -1604,9 +1616,19 @@ export default function App() {
           happiness: Math.min(100, prev.meters.happiness + snack.happinessBoost),
         },
       }));
-      awardCoins(10, x, y);
+      const isFavSnack = isFavoriteSnackForPet(
+        saveStateRef.current.activePetId,
+        snack.id
+      );
+      awardCoins(
+        isFavSnack ? CARE_COIN_REWARDS.feedFavorite : CARE_COIN_REWARDS.feed,
+        x,
+        y
+      );
       speakPipLine(
-        getFeedReaction(snack.name),
+        isFavSnack
+          ? `Ooh my favorite ${snack.name}! Yummy-yum!`
+          : getFeedReaction(snack.name),
         isIceCream ? 'silly' : isWarmMilk ? 'cozy' : 'yummy'
       );
 
@@ -1722,7 +1744,7 @@ export default function App() {
           },
         }));
 
-        awardCoins(2, clientX, clientY);
+        awardCoins(CARE_COIN_REWARDS.washScrub, clientX, clientY);
         if (nextRemaining === 0) {
           setSpeechText('All soapy-fluffy! Tap Water On for a sparkly rinse!');
           showGuideOnce('bath_rinse', 120);
@@ -1750,7 +1772,7 @@ export default function App() {
         setBathFoamSpots((prev) => [...prev.slice(-11), newFoam]);
 
         if (extraScrubCountRef.current % 3 === 0) {
-          awardCoins(2, clientX, clientY);
+          awardCoins(CARE_COIN_REWARDS.washScrub, clientX, clientY);
         }
       }
     },
@@ -1820,7 +1842,7 @@ export default function App() {
 
         triggerCue('rainbow_celebrate', 'excited');
         const center = getPipScreenCenter();
-        awardCoins(15, center.x, center.y - 20);
+        awardCoins(CARE_COIN_REWARDS.bathRinse, center.x, center.y - 20);
         speakPipLine('Squeaky-clean and sparkly-bright! Yay!', 'celebrate');
       }
     }, 280);
@@ -1941,7 +1963,11 @@ export default function App() {
 
         soundFx.playCelebrate();
         triggerCue('rainbow_celebrate', 'excited');
-        awardCoins(10, clientX, Math.max(96, clientY - 40));
+        awardCoins(
+          CARE_COIN_REWARDS.tickleCombo,
+          clientX,
+          Math.max(96, clientY - 40)
+        );
         speakPipLine(getTickleComboLine(comboIdx), 'celebrate');
       } else {
         setTickleProgress(nextCount);
@@ -2055,7 +2081,7 @@ export default function App() {
           happiness: Math.min(100, prev.meters.happiness + 10),
         },
       }));
-      awardCoins(8, x, y);
+      awardCoins(CARE_COIN_REWARDS.play, x, y);
 
       const scheduleToyStep = (delayMs: number, fn: () => void) => {
         const timerId = window.setTimeout(() => {
@@ -2075,7 +2101,9 @@ export default function App() {
             ? 'Squeak-boing! Catch the bouncy bone!'
             : toy.id === 'shell_ball'
               ? 'Splish-boing! Catch the shiny shell ball!'
-              : 'Boing-a-boing! Catch the bouncy ball!';
+              : toy.id === 'bamboo_ball'
+                ? 'Boing-roll! Catch the lucky bamboo ball!'
+                : 'Boing-a-boing! Catch the bouncy ball!';
         speakPipLine(bounceLine, 'excited');
         scheduleToyStep(760, () => soundFx.playBoing());
         scheduleToyStep(1520, () => soundFx.playBoing());
@@ -2202,7 +2230,7 @@ export default function App() {
       }));
 
       triggerCue(reaction.cue, reaction.emotion);
-      awardCoins(5, x, y);
+      awardCoins(CARE_COIN_REWARDS.dance, x, y);
       speakPipLine(reaction.spoken, reaction.emotion);
     },
     [dismissGuide, triggerCue, awardCoins, speakPipLine]
@@ -2354,6 +2382,8 @@ export default function App() {
 
       if (act.sfx === 'lullaby') {
         soundFx.playLullabyHush();
+        const center = getPipScreenCenter();
+        awardCoins(CARE_COIN_REWARDS.lullaby, center.x, center.y - 24);
       } else if (act.sfx === 'sparkle') {
         soundFx.playSparkleChime();
         setStarGlowActive(true);
@@ -2381,7 +2411,27 @@ export default function App() {
       setSpeechText(caption);
       speakPipLine(spoken, act.mood);
     },
-    [dismissGuide, triggerCue, speakPipLine]
+    [dismissGuide, triggerCue, awardCoins, speakPipLine]
+  );
+
+  const handleClaimDailyGift = useCallback(
+    (clientX: number, clientY: number) => {
+      soundFx.unlock();
+      dismissGuide();
+      const res = claimDailyGift(saveStateRef.current, getTodayDateKey());
+      if (!res.claimed) return;
+
+      saveStateRef.current = res.state;
+      setSaveState(res.state);
+      soundFx.playCelebrate();
+      celebrationUntilRef.current = Date.now() + 2600;
+      triggerCue('rainbow_celebrate', 'excited');
+      awardCoins(res.coinsAwarded, clientX, clientY, true);
+      const giftLine = `Yay! Daily Mystery Gift Box! You found ${res.coinsAwarded} shiny coins!`;
+      setSpeechText(giftLine);
+      speakPipLine(giftLine, 'celebrate');
+    },
+    [dismissGuide, triggerCue, awardCoins, speakPipLine]
   );
 
   const handleDevAddBonusCoins = useCallback(() => {
@@ -2575,6 +2625,35 @@ export default function App() {
           </button>
         </>
       )}
+
+      {/* DAILY MYSTERY GIFT BOX (Bouncing on living room edge once per calendar day) */}
+      {gameState === 'playing' &&
+        !hatchingPet &&
+        room === 'living' &&
+        !bedtimeMode &&
+        !(activeMode === 'play' && playSubMode === 'cleanup') &&
+        canClaimDailyGift(saveState, getTodayDateKey()) && (
+          <button
+            type="button"
+            data-testid="daily-gift-box"
+            aria-label="Open Daily Mystery Gift Box for bonus coins"
+            onClick={(e) => {
+              e.currentTarget.blur();
+              handleClaimDailyGift(e.clientX, e.clientY);
+            }}
+            className="fixed right-2.5 sm:right-5 top-[34%] -translate-y-1/2 z-30 pointer-events-auto flex flex-col items-center justify-center gap-0.5 min-w-[76px] min-h-[76px] sm:min-w-[88px] sm:min-h-[88px] px-2.5 py-2 rounded-[26px] border-[3px] border-[#2D231E] bg-[#FFF4CC]/98 text-[#2D231E] ring-4 ring-[#FFD44A]/85 shadow-[0_4px_0_#2D231E,0_0_20px_rgba(255,212,74,0.75)] hover:bg-[#FFE9A6] active:scale-95 transition-all cursor-pointer touch-manipulation select-none animate-bounce"
+          >
+            <svg viewBox="0 0 56 56" shapeRendering="geometricPrecision" className="w-11 h-11 sm:w-12 sm:h-12 shrink-0" aria-hidden="true">
+              <rect x="10" y="22" width="36" height="26" rx="5" fill="#F4715E" stroke="#2D231E" strokeWidth="2.6" />
+              <rect x="8" y="16" width="40" height="9" rx="4" fill="#FF8E7A" stroke="#2D231E" strokeWidth="2.6" />
+              <rect x="24" y="16" width="8" height="32" fill="#FFD44A" stroke="#2D231E" strokeWidth="2.2" />
+              <path d="M28 16 C20 7, 13 13, 21 17 M28 16 C36 7, 43 13, 35 17" fill="#FFD44A" stroke="#2D231E" strokeWidth="2.4" strokeLinecap="round" />
+            </svg>
+            <span className="font-display text-[11px] sm:text-xs font-extrabold leading-none text-[#B87412]">
+              Gift!
+            </span>
+          </button>
+        )}
 
       {/* POPPABLE IRIDESCENT FLOATING BUBBLES FROM BATH BUBBLE WAND (+2 COINS EACH) */}
       {gameState === 'playing' && activeMode === 'bath' && wandBubbles.length > 0 && (

@@ -63,8 +63,8 @@ test('isWithinToyBoxSnap and getMagneticToyPosition enforce 72px magnetic snap r
   );
 });
 
-test('markCleanupToyCleaned tracks remaining count, awards +15 coins only on completion, and blocks double reward', () => {
-  assert.equal(CLEANUP_COMPLETION_COINS, 15);
+test('markCleanupToyCleaned tracks remaining count, awards +25 coins only on completion, and blocks double reward', () => {
+  assert.equal(CLEANUP_COMPLETION_COINS, 25);
   let toys = createCleanupToys(0);
 
   for (let i = 0; i < toys.length - 1; i++) {
@@ -75,12 +75,12 @@ test('markCleanupToyCleaned tracks remaining count, awards +15 coins only on com
     toys = res.nextToys;
   }
 
-  // Final toy completes clean-up and awards +15 coins
+  // Final toy completes clean-up and awards +25 coins
   const lastId = toys[toys.length - 1].id;
   const finalRes = markCleanupToyCleaned(toys, lastId);
   assert.equal(finalRes.completed, true);
   assert.equal(finalRes.remaining, 0);
-  assert.equal(finalRes.coinReward, 15);
+  assert.equal(finalRes.coinReward, 25);
 
   // Re-submitting the same toy must NOT double-award coins
   const duplicateRes = markCleanupToyCleaned(finalRes.nextToys, lastId);

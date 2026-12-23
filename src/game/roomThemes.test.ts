@@ -117,13 +117,14 @@ test('STARLOW_COLOR_MODES cycles through cozy pastel colors and sleepy off clean
   assert.equal(getStarlowColorMode('off').veilGradient, 'transparent');
 });
 
-test('PET_ROOM_OVERLAYS defines distinct motifs, rugs, and accents for all 5 pets', () => {
+test('PET_ROOM_OVERLAYS defines distinct motifs, rugs, and accents for all 6 pets', () => {
   assert.deepEqual(ALL_PET_THEME_IDS, [
     'pip',
     'mochi',
     'biscuit',
-    'luma',
     'puddle',
+    'clover',
+    'luma',
   ]);
 
   const motifs = new Set<string>();
@@ -140,9 +141,9 @@ test('PET_ROOM_OVERLAYS defines distinct motifs, rugs, and accents for all 5 pet
     assert.equal(PET_ROOM_OVERLAYS[petId], overlay);
   }
 
-  assert.equal(motifs.size, 5, 'Each of the 5 pets has a unique poster motif');
-  assert.equal(rugs.size, 5, 'Each of the 5 pets has a unique rug pattern');
-  assert.equal(floatingStyles.size, 5, 'Each of the 5 pets has a unique floating prop style');
+  assert.equal(motifs.size, 6, 'Each of the 6 pets has a unique poster motif');
+  assert.equal(rugs.size, 6, 'Each of the 6 pets has a unique rug pattern');
+  assert.equal(floatingStyles.size, 6, 'Each of the 6 pets has a unique floating prop style');
 });
 
 test('getPetRoomOverlay, resolveCombinedRoomTheme, and getRoomThemePackVisual fall back safely', () => {

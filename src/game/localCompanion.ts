@@ -241,35 +241,35 @@ export function getTickleReaction(spot: TickleSpotId): {
         spoken: 'Hee-hee, my belly is doing the wiggle-jiggles!',
         emotion: 'silly',
         cue: 'giggle',
-        coins: 5,
+        coins: 6,
       };
     case 'ears':
       return {
         spoken: 'Boing-a-boing! Floppy-woppy ears!',
         emotion: 'excited',
         cue: 'ear_flop',
-        coins: 5,
+        coins: 6,
       };
     case 'nose':
       return {
         spoken: 'Boop-a-doop! Ah-choo!',
         emotion: 'silly',
         cue: 'nose_boop',
-        coins: 5,
+        coins: 6,
       };
     case 'paws':
       return {
         spoken: 'Tippy-tappy dancey feet!',
         emotion: 'excited',
         cue: 'paw_dance',
-        coins: 5,
+        coins: 6,
       };
     case 'head':
       return {
         spoken: 'Purr-purr! Cozy-wozy head pats!',
         emotion: 'happy',
         cue: 'purr',
-        coins: 5,
+        coins: 6,
       };
   }
 }
