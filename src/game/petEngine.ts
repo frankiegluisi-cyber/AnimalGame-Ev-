@@ -162,12 +162,47 @@ export const MYSTERY_PET_CATALOG: readonly MysteryPetDef[] = [
   },
 ] as const;
 
+export type AiBrainTier = 'off' | 'lite' | 'flash';
+export type AiVoiceMode = 'browser' | 'gemini_tts';
+export type DailyAiCallCap = 50 | 100 | 200;
+
+export const ALLOWED_DAILY_AI_CAPS: readonly DailyAiCallCap[] = [
+  50,
+  100,
+  200,
+] as const;
+
+export const ALLOWED_BRAIN_MODELS = {
+  lite: 'gemini-3.5-flash-lite',
+  flash: 'gemini-3.8-flash',
+} as const;
+
+export const ALLOWED_GEMINI_VOICES = [
+  'Puck',
+  'Leda',
+  'Fenrir',
+  'Zephyr',
+  'Aoede',
+  'Charon',
+] as const;
+
+export type AllowedGeminiVoice = (typeof ALLOWED_GEMINI_VOICES)[number];
+
+export type PetEchoFlavor =
+  | 'playful_chirp'
+  | 'bouncy_squeak'
+  | 'warm_pup_bounce'
+  | 'bubbly_echo'
+  | 'cozy_soft_tone'
+  | 'sparkly_shimmer';
+
 export interface PetVoiceProfile {
   petId: PetId;
   pitchOffset: number;
   rateOffset: number;
   mimicPlaybackRate: number;
-  geminiVoiceName: string;
+  geminiVoiceName: AllowedGeminiVoice;
+  echoFlavor: PetEchoFlavor;
 }
 
 export const PET_VOICE_PROFILES: Record<PetId, PetVoiceProfile> = {
@@ -177,6 +212,7 @@ export const PET_VOICE_PROFILES: Record<PetId, PetVoiceProfile> = {
     rateOffset: 0.0,
     mimicPlaybackRate: 1.38,
     geminiVoiceName: 'Puck',
+    echoFlavor: 'playful_chirp',
   },
   mochi: {
     petId: 'mochi',
@@ -184,6 +220,7 @@ export const PET_VOICE_PROFILES: Record<PetId, PetVoiceProfile> = {
     rateOffset: 0.03,
     mimicPlaybackRate: 1.46,
     geminiVoiceName: 'Leda',
+    echoFlavor: 'bouncy_squeak',
   },
   biscuit: {
     petId: 'biscuit',
@@ -191,6 +228,7 @@ export const PET_VOICE_PROFILES: Record<PetId, PetVoiceProfile> = {
     rateOffset: -0.02,
     mimicPlaybackRate: 1.28,
     geminiVoiceName: 'Fenrir',
+    echoFlavor: 'warm_pup_bounce',
   },
   puddle: {
     petId: 'puddle',
@@ -198,6 +236,7 @@ export const PET_VOICE_PROFILES: Record<PetId, PetVoiceProfile> = {
     rateOffset: 0.05,
     mimicPlaybackRate: 1.33,
     geminiVoiceName: 'Aoede',
+    echoFlavor: 'bubbly_echo',
   },
   clover: {
     petId: 'clover',
@@ -205,6 +244,7 @@ export const PET_VOICE_PROFILES: Record<PetId, PetVoiceProfile> = {
     rateOffset: -0.05,
     mimicPlaybackRate: 1.31,
     geminiVoiceName: 'Charon',
+    echoFlavor: 'cozy_soft_tone',
   },
   luma: {
     petId: 'luma',
@@ -212,6 +252,7 @@ export const PET_VOICE_PROFILES: Record<PetId, PetVoiceProfile> = {
     rateOffset: -0.04,
     mimicPlaybackRate: 1.42,
     geminiVoiceName: 'Zephyr',
+    echoFlavor: 'sparkly_shimmer',
   },
 };
 
@@ -220,6 +261,22 @@ export function getPetVoiceProfile(petId?: string): PetVoiceProfile {
     return PET_VOICE_PROFILES[petId as PetId];
   }
   return PET_VOICE_PROFILES.pip;
+}
+
+export function resolveAllowedGeminiVoice(
+  requestedVoice?: unknown,
+  petId?: string
+): AllowedGeminiVoice {
+  if (
+    typeof requestedVoice === 'string' &&
+    (ALLOWED_GEMINI_VOICES as readonly string[]).includes(requestedVoice)
+  ) {
+    return requestedVoice as AllowedGeminiVoice;
+  }
+  if (petId && petId in PET_VOICE_PROFILES) {
+    return PET_VOICE_PROFILES[petId as PetId].geminiVoiceName;
+  }
+  return 'Puck';
 }
 
 export type SpeciesToyId =
@@ -331,6 +388,11 @@ export interface PetSaveState {
   unlockedTrails: string[];
   activeTrail: string;
   lastDailyGiftDate?: string;
+  aiBrainTier: AiBrainTier;
+  aiVoiceMode: AiVoiceMode;
+  dailyAiCallCap: DailyAiCallCap;
+  dailyAiCallCount: number;
+  dailyAiCallDate: string;
   totalInteractions: number;
   lastSavedAt: number;
 }
@@ -702,6 +764,11 @@ export function createInitialSaveState(now = Date.now()): PetSaveState {
     activeRoomTheme: 'classic_cottage',
     unlockedTrails: [],
     activeTrail: '',
+    aiBrainTier: 'lite',
+    aiVoiceMode: 'browser',
+    dailyAiCallCap: 100,
+    dailyAiCallCount: 0,
+    dailyAiCallDate: getTodayDateKey(new Date(now)),
     totalInteractions: 0,
     lastSavedAt: now,
   };
@@ -771,6 +838,35 @@ export function migratePetSaveState(
       ? parsed.activeTrail
       : '';
 
+  const aiBrainTier: AiBrainTier =
+    parsed.aiBrainTier === 'off' ||
+    parsed.aiBrainTier === 'lite' ||
+    parsed.aiBrainTier === 'flash'
+      ? parsed.aiBrainTier
+      : 'lite';
+
+  const aiVoiceMode: AiVoiceMode =
+    parsed.aiVoiceMode === 'browser' || parsed.aiVoiceMode === 'gemini_tts'
+      ? parsed.aiVoiceMode
+      : 'browser';
+
+  const dailyAiCallCap: DailyAiCallCap =
+    parsed.dailyAiCallCap === 50 ||
+    parsed.dailyAiCallCap === 100 ||
+    parsed.dailyAiCallCap === 200
+      ? parsed.dailyAiCallCap
+      : 100;
+
+  const todayKey = getTodayDateKey(new Date(now));
+  const sameDay = parsed.dailyAiCallDate === todayKey;
+  const dailyAiCallCount =
+    sameDay &&
+    typeof parsed.dailyAiCallCount === 'number' &&
+    Number.isFinite(parsed.dailyAiCallCount)
+      ? Math.max(0, Math.round(parsed.dailyAiCallCount))
+      : 0;
+  const dailyAiCallDate = todayKey;
+
   return {
     petName: sanitizePetName(
       typeof parsed.petName === 'string' ? parsed.petName : base.petName
@@ -805,6 +901,11 @@ export function migratePetSaveState(
       /^\d{4}-\d{2}-\d{2}$/.test(parsed.lastDailyGiftDate)
         ? parsed.lastDailyGiftDate
         : undefined,
+    aiBrainTier,
+    aiVoiceMode,
+    dailyAiCallCap,
+    dailyAiCallCount,
+    dailyAiCallDate,
     totalInteractions:
       typeof parsed.totalInteractions === 'number' &&
       Number.isFinite(parsed.totalInteractions)
@@ -1134,9 +1235,68 @@ export function validateStructuredReply(
   };
 }
 
-export function buildPetSystemPrompt(petName: string): string {
+export interface PetPromptContext {
+  petId?: string;
+  species?: string;
+  room?: string;
+  timeOfDay?: 'day' | 'night';
+  favoriteFood?: string;
+  favoriteToy?: string;
+}
+
+const SPECIES_PERSONALITIES: Record<PetId, string> = {
+  pip: 'Cozy, curious orange fox-kit who loves playful boops, warm snacks, and bouncy games.',
+  mochi: 'Sweet, giggly cream-and-peach bunny who loves ear wiggles, crunchy carrots, and gentle hops.',
+  biscuit: 'Warm, enthusiastic golden-caramel puppy who wags his tail fast and loves squeaky bones.',
+  puddle: 'Splashy, cheerful river otter who adores bath bubbles, shiny shells, and silly splashes.',
+  clover: 'Snuggly, calm bamboo panda who loves cozy cuddles, bamboo cookies, and gentle giggles.',
+  luma: 'Sparkly, kind golden-horn unicorn who loves rainbow magic, starlight wishes, and twirls.',
+};
+
+export function buildPetSystemPrompt(
+  petName: string,
+  context?: PetPromptContext
+): string {
   const safeName = sanitizePetName(petName);
+  const resolvedPetId =
+    context?.petId && context.petId in SPECIES_PERSONALITIES
+      ? (context.petId as PetId)
+      : undefined;
+  const catalogEntry = resolvedPetId
+    ? MYSTERY_PET_CATALOG.find((p) => p.id === resolvedPetId)
+    : undefined;
+  const speciesLabel =
+    (context?.species && context.species.trim().slice(0, 32)) ||
+    catalogEntry?.species ||
+    'Fox-Kit';
+  const personality =
+    (resolvedPetId && SPECIES_PERSONALITIES[resolvedPetId]) ||
+    SPECIES_PERSONALITIES.pip;
+  const favoriteFood =
+    (context?.favoriteFood && context.favoriteFood.trim().slice(0, 40)) ||
+    (resolvedPetId
+      ? SPECIES_FAVORITE_SNACKS[resolvedPetId][0]?.name
+      : SPECIES_FAVORITE_SNACKS.pip[0]?.name) ||
+    'Berry Cupcake';
+  const favoriteToy =
+    (context?.favoriteToy && context.favoriteToy.trim().slice(0, 40)) ||
+    (resolvedPetId
+      ? PET_TOY_LOADOUTS[resolvedPetId][0]?.name
+      : PET_TOY_LOADOUTS.pip[0]?.name) ||
+    'Bouncy Ball';
+  const room = (context?.room && context.room.trim().slice(0, 24)) || 'living';
+  const timeOfDay = context?.timeOfDay === 'night' ? 'night' : 'day';
+  const timeGuidance =
+    timeOfDay === 'night'
+      ? 'It is cozy nighttime/bedtime: keep your tone extra gentle, dreamy, soothing, and sleepy.'
+      : 'It is bright daytime play: keep your tone upbeat, lively, curious, and cheerful.';
+
   return `You are ${safeName}, Evie's playful, kind, and curious virtual pet companion in a Talking Angela-style interactive game.
+
+SPECIES & ROOM CONTEXT
+- Species: ${speciesLabel}. Personality: ${personality}
+- Favorite snack: ${favoriteFood}. Favorite toy: ${favoriteToy}.
+- Current room: ${room}. Time of day: ${timeOfDay}. ${timeGuidance}
 
 VOICE & PERSONALITY
 - Speak warmly, playfully, and naturally like a friendly cartoon pet talking directly to Evie.

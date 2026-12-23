@@ -1,6 +1,9 @@
 class SoundEngine {
   private ctx: AudioContext | null = null;
+  private masterGainNode: GainNode | null = null;
   private muted = false;
+  private ducked = false;
+  private duckMode: 'record' | 'playback' = 'playback';
   private waterTimer: number | null = null;
   private waterNoiseSource: AudioBufferSourceNode | null = null;
   private waterGainNode: GainNode | null = null;
@@ -15,10 +18,24 @@ class SoundEngine {
       if (!AudioCtx) return null;
       this.ctx = new AudioCtx();
     }
+    if (!this.masterGainNode && this.ctx) {
+      const master = this.ctx.createGain();
+      master.gain.value = this.ducked
+        ? this.duckMode === 'record'
+          ? 0.0001
+          : 0.14
+        : 1.0;
+      master.connect(this.ctx.destination);
+      this.masterGainNode = master;
+    }
     if (this.ctx.state === 'suspended') {
       this.ctx.resume().catch(() => {});
     }
     return this.ctx;
+  }
+
+  private getOutputNode(ctx: AudioContext): AudioNode {
+    return this.masterGainNode ?? ctx.destination;
   }
 
   public unlock(): void {
@@ -36,6 +53,35 @@ class SoundEngine {
     return this.muted;
   }
 
+  public setAudioDucked(
+    ducked: boolean,
+    mode: 'record' | 'playback' = 'record'
+  ): void {
+    this.ducked = ducked;
+    this.duckMode = mode;
+    if (ducked && mode === 'record') {
+      this.stopWaterLoop();
+    }
+    if (!this.ctx || !this.masterGainNode || this.muted) return;
+    try {
+      const now = this.ctx.currentTime;
+      const targetGain = ducked ? (mode === 'record' ? 0.0001 : 0.14) : 1.0;
+      const rampSec = ducked ? (mode === 'record' ? 0.04 : 0.06) : 0.14;
+      this.masterGainNode.gain.cancelScheduledValues(now);
+      this.masterGainNode.gain.setValueAtTime(
+        Math.max(0.0001, this.masterGainNode.gain.value),
+        now
+      );
+      this.masterGainNode.gain.linearRampToValueAtTime(targetGain, now + rampSec);
+    } catch {
+      // Ignore gain ramp errors
+    }
+  }
+
+  public isAudioDucked(): boolean {
+    return this.ducked;
+  }
+
   private playTone(
     freq: number,
     duration: number,
@@ -44,6 +90,7 @@ class SoundEngine {
     delay = 0,
     slideToFreq?: number
   ): void {
+    if (this.ducked && this.duckMode === 'record') return;
     const ctx = this.ensureContext();
     if (!ctx) return;
 
@@ -64,7 +111,7 @@ class SoundEngine {
     gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
 
     osc.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(this.getOutputNode(ctx));
     osc.start(now);
     osc.stop(now + duration + 0.02);
   }
@@ -142,7 +189,7 @@ class SoundEngine {
 
   /** Gentle synthesized music-box chime + soft low-pass "hush" for Bedtime Wind-Down Mode. */
   public playLullabyHush(): void {
-    if (this.muted) return;
+    if (this.muted || (this.ducked && this.duckMode === 'record')) return;
     const ctx = this.ensureContext();
     if (!ctx) return;
 
@@ -178,7 +225,7 @@ class SoundEngine {
 
       noise.connect(filter);
       filter.connect(gain);
-      gain.connect(ctx.destination);
+      gain.connect(this.getOutputNode(ctx));
       noise.start(now);
       noise.stop(now + durationSec + 0.02);
     } catch {
@@ -293,7 +340,13 @@ class SoundEngine {
 
   /** Starts a continuous soft rain/splash shower loop while the bath faucet is ON. */
   public startWaterLoop(): void {
-    if (this.muted || this.waterNoiseSource) return;
+    if (
+      this.muted ||
+      this.waterNoiseSource ||
+      (this.ducked && this.duckMode === 'record')
+    ) {
+      return;
+    }
     const ctx = this.ensureContext();
     if (!ctx) return;
 
@@ -324,7 +377,7 @@ class SoundEngine {
 
       noise.connect(filter);
       filter.connect(gain);
-      gain.connect(ctx.destination);
+      gain.connect(this.getOutputNode(ctx));
       noise.start();
 
       this.waterNoiseSource = noise;

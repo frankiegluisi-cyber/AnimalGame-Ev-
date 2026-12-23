@@ -20,6 +20,7 @@ import {
   migratePetSaveState,
   MYSTERY_PET_CATALOG,
   purchaseOrToggleAccessory,
+  resolveAllowedGeminiVoice,
   ROOM_THEME_CATALOG,
   sanitizePetName,
   selectActivePet,
@@ -470,4 +471,74 @@ test('Daily Mystery Gift Box awards 40-75 coins once per day and blocks same-day
   });
   assert.equal(migrated.lastDailyGiftDate, day1);
   assert.equal(canClaimDailyGift(migrated, day1), false);
+});
+
+test('migratePetSaveState preserves and validates Smart AI tier, voice mode, daily cap, and date rollover', () => {
+  const nowDay1 = new Date(2026, 11, 23, 12, 0, 0).getTime();
+  const nowDay2 = new Date(2026, 11, 24, 9, 0, 0).getTime();
+
+  const legacy = migratePetSaveState({ coins: 42 }, nowDay1);
+  assert.equal(legacy.aiBrainTier, 'lite');
+  assert.equal(legacy.aiVoiceMode, 'browser');
+  assert.equal(legacy.dailyAiCallCap, 100);
+  assert.equal(legacy.dailyAiCallCount, 0);
+  assert.equal(legacy.dailyAiCallDate, '2026-12-23');
+
+  const sameDay = migratePetSaveState(
+    {
+      aiBrainTier: 'flash',
+      aiVoiceMode: 'gemini_tts',
+      dailyAiCallCap: 200,
+      dailyAiCallCount: 37,
+      dailyAiCallDate: '2026-12-23',
+    },
+    nowDay1
+  );
+  assert.equal(sameDay.aiBrainTier, 'flash');
+  assert.equal(sameDay.aiVoiceMode, 'gemini_tts');
+  assert.equal(sameDay.dailyAiCallCap, 200);
+  assert.equal(sameDay.dailyAiCallCount, 37);
+
+  // Next day automatically rolls over count to 0
+  const nextDay = migratePetSaveState(sameDay, nowDay2);
+  assert.equal(nextDay.dailyAiCallCount, 0);
+  assert.equal(nextDay.dailyAiCallDate, '2026-12-24');
+
+  // Invalid values safely clamp to defaults
+  const sanitized = migratePetSaveState(
+    {
+      aiBrainTier: 'ultra',
+      aiVoiceMode: 'robot',
+      dailyAiCallCap: 9999,
+      dailyAiCallCount: -5,
+      dailyAiCallDate: '2026-12-23',
+    },
+    nowDay1
+  );
+  assert.equal(sanitized.aiBrainTier, 'lite');
+  assert.equal(sanitized.aiVoiceMode, 'browser');
+  assert.equal(sanitized.dailyAiCallCap, 100);
+  assert.equal(sanitized.dailyAiCallCount, 0);
+});
+
+test('resolveAllowedGeminiVoice validates all 6 voices and falls back safely to pet default or Puck', () => {
+  assert.equal(resolveAllowedGeminiVoice('Leda', 'pip'), 'Leda');
+  assert.equal(resolveAllowedGeminiVoice('Charon', 'clover'), 'Charon');
+  assert.equal(resolveAllowedGeminiVoice('Zephyr', 'luma'), 'Zephyr');
+  assert.equal(resolveAllowedGeminiVoice('InvalidVoice', 'mochi'), 'Leda');
+  assert.equal(resolveAllowedGeminiVoice('InvalidVoice'), 'Puck');
+});
+
+test('buildPetSystemPrompt injects species personality, favorite snack/toy, room, and night tone', () => {
+  const prompt = buildPetSystemPrompt('Luma', {
+    petId: 'luma',
+    species: 'Unicorn',
+    room: 'night',
+    timeOfDay: 'night',
+  });
+  assert.ok(prompt.includes('Species: Unicorn'));
+  assert.ok(prompt.includes('Star Apple'));
+  assert.ok(prompt.includes('Star Wand'));
+  assert.ok(prompt.includes('Current room: night'));
+  assert.ok(prompt.includes('cozy nighttime/bedtime'));
 });

@@ -3,12 +3,15 @@ import assert from 'node:assert/strict';
 import {
   computeAdaptiveThresholds,
   computeRms,
+  computeSillyReplayRate,
   createAdaptiveVadState,
   extractTrimmedPcm,
   findSpeechBounds,
+  getSpeciesEchoPreset,
   mergePcmChunks,
   normalizeGain,
   resolveMimicPlaybackRate,
+  SPECIES_ECHO_PRESETS,
   stepAdaptiveVad,
   VOICE_MIMIC_CONFIG,
 } from './voiceMimicUtils.ts';
@@ -148,4 +151,26 @@ test('resolveMimicPlaybackRate clamps extremes, falls back on invalid values, an
   for (const rate of [1.28, 1.33, 1.38, 1.42, 1.46]) {
     assert.equal(resolveMimicPlaybackRate(rate), rate);
   }
+});
+
+test('SPECIES_ECHO_PRESETS defines distinct flavors for all 6 pets and computeSillyReplayRate hops safely', () => {
+  const petIds = ['pip', 'mochi', 'biscuit', 'puddle', 'clover', 'luma'];
+  const flavors = new Set<string>();
+  for (const id of petIds) {
+    const preset = getSpeciesEchoPreset(id);
+    assert.equal(preset.petId, id);
+    flavors.add(preset.flavor);
+    const hopped = computeSillyReplayRate(
+      preset.playbackRate,
+      preset.replayHopMultiplier
+    );
+    assert.ok(hopped > preset.playbackRate);
+    assert.ok(hopped >= 1.22 && hopped <= 1.65);
+  }
+  assert.equal(flavors.size, 6);
+  assert.equal(getSpeciesEchoPreset('unknown_pet').petId, 'pip');
+  assert.equal(SPECIES_ECHO_PRESETS.luma.shimmerAccent, true);
+  assert.equal(VOICE_MIMIC_CONFIG.highPassHz, 150);
+  assert.equal(VOICE_MIMIC_CONFIG.lowPassHz, 4000);
+  assert.equal(VOICE_MIMIC_CONFIG.silenceHoldMs, 480);
 });

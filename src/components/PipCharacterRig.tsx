@@ -179,6 +179,7 @@ interface PipCharacterRigProps {
   animationCue: CompanionCue;
   cueToken: number;
   isSpeaking: boolean;
+  mouthAmplitudeRef?: React.RefObject<number | null>;
   isListening?: boolean;
   isNapping: boolean;
   bedtimeMode?: boolean;
@@ -239,6 +240,7 @@ export const PipCharacterRig: React.FC<PipCharacterRigProps> = ({
   animationCue,
   cueToken,
   isSpeaking,
+  mouthAmplitudeRef,
   isListening = false,
   isNapping,
   bedtimeMode = false,
@@ -291,6 +293,7 @@ export const PipCharacterRig: React.FC<PipCharacterRigProps> = ({
     emotion,
     animationCue,
     isSpeaking,
+    mouthAmplitudeRef,
     isListening,
     interactive,
     isNapping,
@@ -306,6 +309,7 @@ export const PipCharacterRig: React.FC<PipCharacterRigProps> = ({
     emotion,
     animationCue,
     isSpeaking,
+    mouthAmplitudeRef,
     isListening,
     interactive,
     isNapping,
@@ -333,6 +337,7 @@ export const PipCharacterRig: React.FC<PipCharacterRigProps> = ({
     happyEyeAmount: 0,
     blushAmount: 0,
     curiousAmount: 0,
+    smoothedLipSync: 0,
     curiousDir: 1,
     tailPhase: 0,
     tailSpeed: 4.2,
@@ -920,7 +925,19 @@ export const PipCharacterRig: React.FC<PipCharacterRigProps> = ({
       let rightArmRot = -Math.sin(t * 2.4) * 4;
       let leftFootY = 0;
       let rightFootY = 0;
-      let mouthRy = speaking ? 4.5 + Math.abs(Math.sin(t * 17)) * 7.5 : 0;
+      const liveAmp = propsRef.current.mouthAmplitudeRef?.current;
+      let mouthRy = 0;
+      if (typeof liveAmp === 'number' && Number.isFinite(liveAmp)) {
+        const clampedAmp = Math.max(0, Math.min(1, liveAmp));
+        const rate = clampedAmp > st.smoothedLipSync ? 22 : 12;
+        st.smoothedLipSync +=
+          (clampedAmp - st.smoothedLipSync) * Math.min(1, dt * rate);
+        mouthRy =
+          st.smoothedLipSync > 0.03 ? 1.8 + st.smoothedLipSync * 12.2 : 0;
+      } else {
+        st.smoothedLipSync = 0;
+        mouthRy = speaking ? 4.5 + Math.abs(Math.sin(t * 17)) * 7.5 : 0;
+      }
 
       // Food hovering over Pip -> open mouth excitedly!
       if (foodHover) {

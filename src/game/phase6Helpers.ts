@@ -99,6 +99,30 @@ export function grantBonusCoinsAndPersist(
   return { nextState, persisted };
 }
 
+export function updateSmartAiSettingsAndPersist(
+  state: PetSaveState,
+  patch: Partial<
+    Pick<
+      PetSaveState,
+      | 'aiBrainTier'
+      | 'aiVoiceMode'
+      | 'dailyAiCallCap'
+      | 'dailyAiCallCount'
+      | 'dailyAiCallDate'
+    >
+  >,
+  storage?: Pick<Storage, 'setItem'> | null,
+  now = Date.now()
+): { nextState: PetSaveState; persisted: boolean } {
+  const nextState: PetSaveState = {
+    ...state,
+    ...patch,
+    lastSavedAt: now,
+  };
+  const persisted = persistPetSaveState(nextState, storage, now);
+  return { nextState, persisted };
+}
+
 // === 3. BEDTIME WIND-DOWN MODE ===
 export function toggleBedtimeMode(current: boolean): boolean {
   return !current;

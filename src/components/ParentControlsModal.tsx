@@ -1,16 +1,76 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Check, Settings, X } from 'lucide-react';
+import { Check, RotateCcw, Settings, Sparkles, Volume2, X } from 'lucide-react';
+import {
+  ALLOWED_DAILY_AI_CAPS,
+  type AiBrainTier,
+  type AiVoiceMode,
+  type DailyAiCallCap,
+} from '../game/petEngine';
 import { CoinIcon } from './HudIcons';
 
 interface ParentControlsModalProps {
   coins: number;
+  aiBrainTier: AiBrainTier;
+  aiVoiceMode: AiVoiceMode;
+  dailyAiCallCap: DailyAiCallCap;
+  dailyAiCallCount: number;
+  isOnline: boolean;
   onAddBonusCoins: () => void;
+  onChangeAiBrainTier: (tier: AiBrainTier) => void;
+  onChangeAiVoiceMode: (mode: AiVoiceMode) => void;
+  onChangeDailyAiCallCap: (cap: DailyAiCallCap) => void;
+  onResetDailyAiCounter: () => void;
   onClose: () => void;
 }
 
+const BRAIN_TIER_OPTIONS: ReadonlyArray<{
+  value: AiBrainTier;
+  label: string;
+  hint: string;
+}> = [
+  {
+    value: 'off',
+    label: 'Off — Free Local $0',
+    hint: '100% offline local replies + Parrot Echo',
+  },
+  {
+    value: 'lite',
+    label: 'Smart Lite — gemini-3.5-flash-lite',
+    hint: 'Fast, low-cost smart pet chat (default)',
+  },
+  {
+    value: 'flash',
+    label: 'Full Flash — gemini-3.8-flash',
+    hint: 'Richest stories & curious Q&A',
+  },
+];
+
+const VOICE_MODE_OPTIONS: ReadonlyArray<{
+  value: AiVoiceMode;
+  label: string;
+}> = [
+  {
+    value: 'browser',
+    label: 'Free Browser Voice $0',
+  },
+  {
+    value: 'gemini_tts',
+    label: 'Cartoon AI Voice — gemini-3.8-flash-lite-tts',
+  },
+];
+
 export const ParentControlsModal: React.FC<ParentControlsModalProps> = ({
   coins,
+  aiBrainTier,
+  aiVoiceMode,
+  dailyAiCallCap,
+  dailyAiCallCount,
+  isOnline,
   onAddBonusCoins,
+  onChangeAiBrainTier,
+  onChangeAiVoiceMode,
+  onChangeDailyAiCallCap,
+  onResetDailyAiCounter,
   onClose,
 }) => {
   const [justAdded, setJustAdded] = useState(false);
@@ -57,7 +117,7 @@ export const ParentControlsModal: React.FC<ParentControlsModalProps> = ({
                 Parent &amp; Dev Controls
               </h2>
               <p className="text-xs font-medium text-[#5C493E]">
-                Grown-up tools &amp; quick helpers
+                Grown-up tools &amp; Smart AI guardrails
               </p>
             </div>
           </div>
@@ -104,18 +164,172 @@ export const ParentControlsModal: React.FC<ParentControlsModalProps> = ({
           </div>
         )}
 
-        {/* Reserved clean space below for future parent toggles */}
-        <div
-          aria-label="More Parent Controls"
-          className="rounded-2xl bg-[#FAF2E3] border-2 border-dashed border-[#C7B398] p-4 text-center"
+        {/* Smart AI Brain Tier, Pet Voice Mode & Daily Call Cap */}
+        <section
+          aria-label="Smart AI & Voice Settings"
+          className="rounded-2xl bg-[#FAF2E3] border-2 border-[#2D231E]/85 p-3.5 sm:p-4 flex flex-col gap-3.5"
         >
-          <p className="font-display text-sm font-bold text-[#5C493E]">
-            More Parent Controls
-          </p>
-          <p className="text-xs font-medium text-[#7B6556] mt-1">
-            Space reserved for upcoming grown-up settings &amp; toggles.
-          </p>
-        </div>
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5">
+              <Sparkles className="w-4 h-4 text-[#8B72D6]" aria-hidden="true" />
+              <h3 className="font-display text-sm sm:text-base font-extrabold text-[#2D231E]">
+                Smart AI &amp; Voice
+              </h3>
+            </div>
+            <span
+              data-testid="parent-online-status"
+              className={`px-2 py-0.5 rounded-full text-[11px] font-bold border ${
+                isOnline
+                  ? 'bg-[#E6FAF7] text-[#1F7A72] border-[#2BA89E]/40'
+                  : 'bg-[#FFF0E8] text-[#B8543C] border-[#F4715E]/40'
+              }`}
+            >
+              {isOnline ? 'Online' : 'Offline — Free Local $0'}
+            </span>
+          </div>
+
+          {/* 3-Way Brain Tier */}
+          <div className="flex flex-col gap-1.5">
+            <span className="text-xs font-extrabold uppercase tracking-wide text-[#5C493E]">
+              AI Brain Tier
+            </span>
+            <div
+              role="radiogroup"
+              aria-label="AI Brain Tier"
+              className="flex flex-col gap-1.5"
+            >
+              {BRAIN_TIER_OPTIONS.map((opt) => {
+                const selected = aiBrainTier === opt.value;
+                return (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    data-testid={`ai-tier-${opt.value}`}
+                    onClick={() => onChangeAiBrainTier(opt.value)}
+                    className={`w-full text-left px-3 py-2 rounded-xl border-2 transition-all cursor-pointer ${
+                      selected
+                        ? 'bg-[#E8F6F4] border-[#2BA89E] text-[#154F4A] shadow-[0_2px_0_#2BA89E]'
+                        : 'bg-[#FFFDF7] border-[#D8CBB8] text-[#2D231E] hover:bg-[#FFF7E8]'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-display text-xs sm:text-sm font-bold">
+                        {opt.label}
+                      </span>
+                      {selected && (
+                        <Check
+                          className="w-4 h-4 text-[#1F7A72] shrink-0"
+                          aria-hidden="true"
+                        />
+                      )}
+                    </div>
+                    <p className="text-[11px] font-medium text-[#6B574A]">
+                      {opt.hint}
+                    </p>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* 2-Way Pet Voice Mode */}
+          <div className="flex flex-col gap-1.5">
+            <span className="flex items-center gap-1 text-xs font-extrabold uppercase tracking-wide text-[#5C493E]">
+              <Volume2 className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Pet Voice Mode</span>
+            </span>
+            <div
+              role="radiogroup"
+              aria-label="Pet Voice Mode"
+              className="flex flex-col gap-1.5"
+            >
+              {VOICE_MODE_OPTIONS.map((opt) => {
+                const selected = aiVoiceMode === opt.value;
+                return (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    data-testid={`ai-voice-${opt.value}`}
+                    onClick={() => onChangeAiVoiceMode(opt.value)}
+                    className={`w-full text-left px-3 py-2 rounded-xl border-2 transition-all cursor-pointer flex items-center justify-between gap-2 ${
+                      selected
+                        ? 'bg-[#EDE6FF] border-[#8B72D6] text-[#3B2874] shadow-[0_2px_0_#8B72D6]'
+                        : 'bg-[#FFFDF7] border-[#D8CBB8] text-[#2D231E] hover:bg-[#FFF7E8]'
+                    }`}
+                  >
+                    <span className="font-display text-xs sm:text-sm font-bold">
+                      {opt.label}
+                    </span>
+                    {selected && (
+                      <Check
+                        className="w-4 h-4 text-[#6B4EC4] shrink-0"
+                        aria-hidden="true"
+                      />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Daily AI Call Cap + Live Usage Counter */}
+          <div className="flex flex-col gap-2 pt-1 border-t border-[#E4D7C3]">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-extrabold uppercase tracking-wide text-[#5C493E]">
+                Daily AI Call Cap
+              </span>
+              <span
+                data-testid="daily-ai-call-counter"
+                className="font-display text-xs sm:text-sm font-extrabold text-[#2D231E] tabular-nums"
+              >
+                Today: {dailyAiCallCount} / {dailyAiCallCap}
+              </span>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <div
+                role="radiogroup"
+                aria-label="Daily AI Call Cap"
+                className="grid grid-cols-3 gap-1.5 flex-1"
+              >
+                {ALLOWED_DAILY_AI_CAPS.map((cap) => {
+                  const selected = dailyAiCallCap === cap;
+                  return (
+                    <button
+                      key={cap}
+                      type="button"
+                      role="radio"
+                      aria-checked={selected}
+                      data-testid={`ai-cap-${cap}`}
+                      onClick={() => onChangeDailyAiCallCap(cap)}
+                      className={`py-1.5 rounded-xl border-2 font-display text-xs sm:text-sm font-extrabold tabular-nums cursor-pointer transition-all ${
+                        selected
+                          ? 'bg-[#FFD44A] border-[#2D231E] text-[#2D231E] shadow-[0_2px_0_#2D231E]'
+                          : 'bg-[#FFFDF7] border-[#D8CBB8] text-[#5C493E] hover:bg-[#FFF7E8]'
+                      }`}
+                    >
+                      {cap}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <button
+                type="button"
+                data-testid="reset-daily-ai-counter-button"
+                onClick={onResetDailyAiCounter}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-[#FFFDF7] hover:bg-[#F3E7D4] border-2 border-[#2D231E] text-xs font-display font-bold text-[#2D231E] cursor-pointer active:scale-95 shrink-0"
+              >
+                <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Reset Today&apos;s Counter</span>
+              </button>
+            </div>
+          </div>
+        </section>
 
         <button
           type="button"

@@ -9,6 +9,9 @@ import {
   unlockOrSelectRoomTheme,
   unlockOrToggleFunUpgrade,
   unlockPet,
+  type AiBrainTier,
+  type AiVoiceMode,
+  type DailyAiCallCap,
   type FunUpgradeId,
   type MysteryPetDef,
   type PetEmotion,
@@ -19,6 +22,7 @@ import {
   isFavoriteSnackForPet,
   type PetId,
   type PetSaveState,
+  type PetStructuredReply,
   type RoomScene,
   type RoomThemePackId,
   type SnackItem,
@@ -51,6 +55,17 @@ import {
 import { pcmStreamPlayer } from './game/pcmStreamPlayer';
 import { soundFx } from './game/soundFx';
 import { voiceMimic, type VoiceMimicErrorCode } from './game/voiceMimic';
+import {
+  buildCompactSmartAiPayload,
+  executeSmartAiJsonWithFallback,
+  incrementDailyAiUsage,
+  resetDailyAiUsage,
+  resolveDailyAiUsage,
+  shouldInvokeSmartAi,
+  SMART_AI_TIMEOUT_MS,
+  type SmartAiEvent,
+  type SmartAiHistoryTurn,
+} from './game/smartAiRouter';
 import {
   PipCharacterRig,
   type ActiveEatingFood,
@@ -93,6 +108,7 @@ import {
   resolveRoomScene,
   saveBedtimeMode,
   toggleBedtimeMode,
+  updateSmartAiSettingsAndPersist,
   type BedtimeActivityId,
 } from './game/phase6Helpers';
 
@@ -106,8 +122,6 @@ const RESUME_LISTENING_COOLDOWN_MS = 200;
 const MAX_SPEECH_TRANSIENT_RETRIES = 3;
 const SPEECH_NO_SPEECH_BACKOFF_MS = [500, 1200, 2600] as const;
 const SPEECH_NETWORK_BACKOFF_MS = [450, 1200, 2600] as const;
-// Optional Gemini server TTS hook (calls server.ts /api/pet/tts) — default false so zero API quota is used
-const USE_GEMINI_TTS = import.meta.env.VITE_USE_GEMINI_TTS === 'true';
 
 interface FlyingCoinPop {
   id: number;
@@ -251,6 +265,12 @@ export default function App() {
   );
   const [parrotEchoState, setParrotEchoState] =
     useState<ParrotEchoState>('idle');
+  const [parrotEchoLevel, setParrotEchoLevel] = useState(0);
+  const [hasEchoReplay, setHasEchoReplay] = useState(false);
+  const [parrotMicFallback, setParrotMicFallback] = useState(false);
+  const [isOnline, setIsOnline] = useState<boolean>(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine !== false : true
+  );
 
   // Feed / Play Hover Glow States
   const [isFoodHovering, setIsFoodHovering] = useState(false);
@@ -296,6 +316,10 @@ export default function App() {
   saveStateRef.current = saveState;
   const mutedRef = useRef(muted);
   mutedRef.current = muted;
+  const isOnlineRef = useRef(isOnline);
+  isOnlineRef.current = isOnline;
+  const roomRef = useRef(room);
+  roomRef.current = room;
   const gameStateRef = useRef(gameState);
   gameStateRef.current = gameState;
   const showRenameRef = useRef(showRename);
@@ -324,6 +348,18 @@ export default function App() {
   const speechPausedForRetriesRef = useRef(false);
   const speechTurnTokenRef = useRef(0);
   const serverTtsAbortRef = useRef<AbortController | null>(null);
+  const smartAiAbortRef = useRef<AbortController | null>(null);
+  const smartAiTurnTokenRef = useRef(0);
+  const smartAiHistoryRef = useRef<SmartAiHistoryTurn[]>([]);
+  const lastSpeechAiAtRef = useRef(0);
+  const lastTactileAiAtRef = useRef(0);
+  const seenFirstPropRef = useRef<Set<string>>(new Set());
+  const mouthAmplitudeRef = useRef<number | null>(null);
+  const lastEchoUiLevelAtRef = useRef(0);
+  const parrotMicFallbackTimerRef = useRef<number | null>(null);
+  const smartGateRunningRef = useRef(false);
+  const speechGateActiveRef = useRef(false);
+  const speechGateLastActiveAtRef = useRef(0);
   const parrotEchoActiveRef = useRef(false);
   const parrotEchoRestartTimerRef = useRef<number | null>(null);
 
@@ -395,6 +431,27 @@ export default function App() {
     window.speechSynthesis.onvoiceschanged = loadVoices;
     return () => {
       window.speechSynthesis.onvoiceschanged = null;
+    };
+  }, []);
+
+  // Track live connectivity so offline/online transitions fall back or resume silently
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const syncOnline = () => {
+      const online =
+        typeof navigator !== 'undefined' ? navigator.onLine !== false : true;
+      isOnlineRef.current = online;
+      setIsOnline(online);
+      if (!online && smartAiAbortRef.current) {
+        smartAiAbortRef.current.abort();
+        smartAiAbortRef.current = null;
+      }
+    };
+    window.addEventListener('online', syncOnline);
+    window.addEventListener('offline', syncOnline);
+    return () => {
+      window.removeEventListener('online', syncOnline);
+      window.removeEventListener('offline', syncOnline);
     };
   }, []);
 
@@ -578,14 +635,22 @@ export default function App() {
       const cleaned = text.trim();
       if (!cleaned) return;
 
-      // Always pause/stop SpeechRecognition and any active Parrot Echo BEFORE Pip speaks (zero self-echo!)
+      // Always pause/stop SpeechRecognition, smart_gate, and any active Parrot Echo BEFORE Pip speaks (zero self-echo!)
       pauseListeningImmediately();
+      if (smartGateRunningRef.current) {
+        smartGateRunningRef.current = false;
+        speechGateActiveRef.current = false;
+        voiceMimic.cancelAll();
+      }
       if (parrotEchoActiveRef.current) {
         if (parrotEchoRestartTimerRef.current !== null) {
           window.clearTimeout(parrotEchoRestartTimerRef.current);
           parrotEchoRestartTimerRef.current = null;
         }
         parrotEchoActiveRef.current = false;
+        soundFx.setAudioDucked(false);
+        mouthAmplitudeRef.current = null;
+        setParrotEchoLevel(0);
         voiceMimic.cancelAll();
         setParrotEchoState('idle');
       }
@@ -746,11 +811,18 @@ export default function App() {
         }
       };
 
-      // Optional Gemini TTS hook (server.ts /api/pet/tts) — default false so zero API quota is used
-      if (USE_GEMINI_TTS) {
+      // Optional Gemini TTS hook (server.ts /api/pet/tts) — only when Parent Controls set aiVoiceMode === 'gemini_tts' and online
+      if (
+        saveStateRef.current.aiVoiceMode === 'gemini_tts' &&
+        saveStateRef.current.aiBrainTier !== 'off' &&
+        isOnlineRef.current
+      ) {
         const controller = new AbortController();
         serverTtsAbortRef.current = controller;
-        const fallbackTimer = window.setTimeout(() => controller.abort(), 1600);
+        const fallbackTimer = window.setTimeout(
+          () => controller.abort(),
+          SMART_AI_TIMEOUT_MS
+        );
         const voiceProfile = getPetVoiceProfile(
           saveStateRef.current.activePetId
         );
@@ -761,13 +833,16 @@ export default function App() {
           body: JSON.stringify({
             text: cleaned,
             emotion: nextEmotion,
+            petId: saveStateRef.current.activePetId,
             voice: voiceProfile.geminiVoiceName,
           }),
           signal: controller.signal,
         })
           .then(async (res) => {
             window.clearTimeout(fallbackTimer);
-            if (!res.ok) throw new Error('server_tts_unavailable');
+            if (!res.ok || !isOnlineRef.current) {
+              throw new Error('server_tts_unavailable');
+            }
             const data = (await res.json()) as {
               audioBase64?: string;
               mimeType?: string;
@@ -819,6 +894,319 @@ export default function App() {
     [pauseListeningImmediately, scheduleResumeListening]
   );
 
+  const stopSmartGate = useCallback(() => {
+    if (smartGateRunningRef.current) {
+      smartGateRunningRef.current = false;
+      speechGateActiveRef.current = false;
+      if (voiceMimic.getMode() === 'smart_gate') {
+        voiceMimic.cancelAll();
+      }
+    }
+  }, []);
+
+  const startSmartGateIfEligible = useCallback(() => {
+    if (
+      smartGateRunningRef.current ||
+      parrotEchoActiveRef.current ||
+      isPipSpeakingRef.current ||
+      mutedRef.current ||
+      gameStateRef.current !== 'playing' ||
+      showRenameRef.current ||
+      showShopRef.current ||
+      hatchingPetRef.current ||
+      showParentControlsRef.current ||
+      saveStateRef.current.aiBrainTier === 'off' ||
+      !isOnlineRef.current ||
+      !voiceMimic.isSupported()
+    ) {
+      return;
+    }
+    smartGateRunningRef.current = true;
+    void voiceMimic
+      .startListening(
+        {
+          mode: 'smart_gate',
+          petId: saveStateRef.current.activePetId,
+          onSpeechGateChange: (active) => {
+            speechGateActiveRef.current = active;
+            if (active) {
+              speechGateLastActiveAtRef.current = Date.now();
+            }
+          },
+          onNoiseRejected: () => {
+            speechGateActiveRef.current = false;
+          },
+          onError: () => {
+            smartGateRunningRef.current = false;
+            speechGateActiveRef.current = false;
+          },
+        },
+        { mode: 'smart_gate', petId: saveStateRef.current.activePetId }
+      )
+      .then((started) => {
+        if (!started) {
+          smartGateRunningRef.current = false;
+        }
+      });
+  }, []);
+
+  const invokeSmartAiOrFallback = useCallback(
+    async (params: {
+      event: SmartAiEvent;
+      lastAction: string;
+      localFallback: () => {
+        text: string;
+        emotion: PetEmotion;
+        cue?: CompanionCue;
+      };
+    }) => {
+      const now = Date.now();
+      const state = saveStateRef.current;
+      const decision = shouldInvokeSmartAi(
+        params.event,
+        {
+          aiBrainTier: state.aiBrainTier,
+          aiVoiceMode: state.aiVoiceMode,
+          dailyAiCallCap: state.dailyAiCallCap,
+          dailyAiCallCount: state.dailyAiCallCount,
+          dailyAiCallDate: state.dailyAiCallDate,
+          lastSpeechAiAtMs: lastSpeechAiAtRef.current,
+          lastTactileAiAtMs: lastTactileAiAtRef.current,
+        },
+        isOnlineRef.current,
+        now
+      );
+
+      const runLocalFallback = () => {
+        const fb = params.localFallback();
+        if (fb.cue) triggerCue(fb.cue, fb.emotion);
+        speakPipLine(fb.text, fb.emotion);
+      };
+
+      if (!decision.invoke) {
+        runLocalFallback();
+        return;
+      }
+
+      if (params.event.kind === 'speech') {
+        lastSpeechAiAtRef.current = now;
+      } else {
+        lastTactileAiAtRef.current = now;
+      }
+
+      const nextSave = incrementDailyAiUsage(
+        state,
+        decision.effectiveDailyDate,
+        now
+      );
+      saveStateRef.current = nextSave;
+      setSaveState(nextSave);
+
+      if (smartAiAbortRef.current) {
+        smartAiAbortRef.current.abort();
+      }
+      const turnController = new AbortController();
+      smartAiAbortRef.current = turnController;
+      const turnToken = ++smartAiTurnTokenRef.current;
+
+      const payload = buildCompactSmartAiPayload({
+        aiBrainTier: decision.brainTier === 'flash' ? 'flash' : 'lite',
+        includeVoice: decision.includeVoice,
+        thinkingLevel: decision.thinkingLevel,
+        saveState: nextSave,
+        room: roomRef.current,
+        bedtimeMode: bedtimeModeRef.current,
+        lastAction: params.lastAction,
+        recentTranscript: params.event.transcript,
+        history: smartAiHistoryRef.current,
+      });
+
+      const applySmartReply = (
+        reply: PetStructuredReply,
+        skipSpeak = false
+      ) => {
+        if (turnToken !== smartAiTurnTokenRef.current) return;
+        const userLine = params.event.transcript?.trim();
+        const nextHist = [...smartAiHistoryRef.current];
+        if (userLine) {
+          nextHist.push({ role: 'evie', text: userLine.slice(0, 90) });
+        }
+        nextHist.push({ role: 'pet', text: reply.replyText.slice(0, 90) });
+        smartAiHistoryRef.current = nextHist.slice(-4);
+
+        triggerCue(reply.animationCue as CompanionCue, reply.emotion);
+        setSpeechText(reply.replyText);
+        if (reply.coinBonus > 0) {
+          const center = getPipScreenCenter();
+          awardCoins(reply.coinBonus, center.x, center.y - 24);
+        }
+        if (!skipSpeak) {
+          speakPipLine(reply.replyText, reply.emotion);
+        }
+      };
+
+      // Mode 1: Free Browser Voice ($0) -> compact /api/pet/chat JSON with 3.5s AbortController timeout
+      if (!decision.includeVoice) {
+        const result = await executeSmartAiJsonWithFallback({
+          payload,
+          fallbackReply: () => {
+            const fb = params.localFallback();
+            return {
+              replyText: fb.text,
+              emotion: fb.emotion,
+              animationCue: 'wave',
+              suggestedActivity: 'none',
+              coinBonus: 0,
+            };
+          },
+          timeoutMs: SMART_AI_TIMEOUT_MS,
+          isOnline: () => isOnlineRef.current,
+          externalSignal: turnController.signal,
+        });
+
+        if (turnToken !== smartAiTurnTokenRef.current) return;
+        if (result.source === 'local') {
+          runLocalFallback();
+          return;
+        }
+        applySmartReply(result.reply, false);
+        return;
+      }
+
+      // Mode 2: Cartoon AI Voice (gemini-3.8-flash-lite-tts) -> /api/pet/voice-turn SSE with 3.5s timeout
+      const replyTimeout = window.setTimeout(() => {
+        turnController.abort();
+      }, SMART_AI_TIMEOUT_MS);
+
+      const replyBox: { value: PetStructuredReply | null } = { value: null };
+      let streamedAudio = false;
+
+      try {
+        const res = await fetch('/api/pet/voice-turn', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+          signal: turnController.signal,
+        });
+
+        if (!res.ok || !res.body || !isOnlineRef.current) {
+          window.clearTimeout(replyTimeout);
+          runLocalFallback();
+          return;
+        }
+
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+        let currentEvent = 'message';
+
+        const handleSseBlock = (block: string) => {
+          const lines = block.split('\n');
+          let dataStr = '';
+          currentEvent = 'message';
+          for (const line of lines) {
+            if (line.startsWith('event:')) {
+              currentEvent = line.slice(6).trim();
+            } else if (line.startsWith('data:')) {
+              dataStr += line.slice(5).trim();
+            }
+          }
+          if (!dataStr) return;
+          const parsed = JSON.parse(dataStr) as Record<string, unknown>;
+
+          if (currentEvent === 'reply') {
+            window.clearTimeout(replyTimeout);
+            const nextReply = parsed as unknown as PetStructuredReply;
+            replyBox.value = nextReply;
+            applySmartReply(nextReply, true);
+            if (!mutedRef.current) {
+              pauseListeningImmediately();
+              stopSmartGate();
+              pcmStreamPlayer.beginStream({
+                onStart: () => {
+                  isPipSpeakingRef.current = true;
+                  setIsSpeaking(true);
+                  setVoiceStatus('talking');
+                },
+                onEnd: () => {
+                  isPipSpeakingRef.current = false;
+                  setIsSpeaking(false);
+                  if (
+                    gameStateRef.current === 'playing' &&
+                    !mutedRef.current &&
+                    !voiceUnavailableRef.current &&
+                    !parrotEchoActiveRef.current
+                  ) {
+                    scheduleResumeListening(RESUME_LISTENING_COOLDOWN_MS);
+                  }
+                },
+              });
+            }
+          } else if (
+            currentEvent === 'audio' &&
+            typeof parsed.pcmBase64 === 'string' &&
+            !mutedRef.current
+          ) {
+            streamedAudio = true;
+            pcmStreamPlayer.pushBase64Pcm(parsed.pcmBase64);
+          } else if (currentEvent === 'audio_fallback') {
+            pcmStreamPlayer.stop();
+            if (replyBox.value) {
+              speakPipLine(replyBox.value.replyText, replyBox.value.emotion);
+            }
+          } else if (currentEvent === 'error') {
+            throw new Error('sse_error');
+          }
+        };
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          let idx = buffer.indexOf('\n\n');
+          while (idx !== -1) {
+            const block = buffer.slice(0, idx).trim();
+            buffer = buffer.slice(idx + 2);
+            if (block) handleSseBlock(block);
+            idx = buffer.indexOf('\n\n');
+          }
+        }
+
+        window.clearTimeout(replyTimeout);
+        const finalReply = replyBox.value;
+        if (!finalReply) {
+          runLocalFallback();
+          return;
+        }
+        if (streamedAudio) {
+          if (!pcmStreamPlayer.finishStream()) {
+            speakPipLine(finalReply.replyText, finalReply.emotion);
+          }
+        } else {
+          pcmStreamPlayer.stop();
+          speakPipLine(finalReply.replyText, finalReply.emotion);
+        }
+      } catch {
+        window.clearTimeout(replyTimeout);
+        pcmStreamPlayer.stop();
+        if (turnToken !== smartAiTurnTokenRef.current) return;
+        if (replyBox.value) {
+          speakPipLine(replyBox.value.replyText, replyBox.value.emotion);
+        } else {
+          runLocalFallback();
+        }
+      }
+    },
+    [
+      awardCoins,
+      pauseListeningImmediately,
+      scheduleResumeListening,
+      speakPipLine,
+      stopSmartGate,
+      triggerCue,
+    ]
+  );
+
   const handleSettledUserSpeech = useCallback(
     (spokenText: string) => {
       const cleaned = spokenText.trim();
@@ -826,13 +1214,19 @@ export default function App() {
 
       // Immediately stop listening before generating and speaking reply
       pauseListeningImmediately();
+      stopSmartGate();
 
-      const reply = generateLocalReply(
-        cleaned,
-        saveStateRef.current.petName,
-        saveStateRef.current.meters
-      );
-      triggerCue(reply.cue, reply.emotion);
+      const speechGateConfirmed =
+        !smartGateRunningRef.current ||
+        speechGateActiveRef.current ||
+        Date.now() - speechGateLastActiveAtRef.current <= 2500;
+
+      const localFallback = () =>
+        generateLocalReply(
+          cleaned,
+          saveStateRef.current.petName,
+          saveStateRef.current.meters
+        );
 
       setSaveState((prev) => ({
         ...prev,
@@ -844,9 +1238,23 @@ export default function App() {
 
       const center = getPipScreenCenter();
       awardCoins(2, center.x, center.y - 30);
-      speakPipLine(reply.text, reply.emotion);
+
+      void invokeSmartAiOrFallback({
+        event: {
+          kind: 'speech',
+          transcript: cleaned,
+          speechGateConfirmed,
+        },
+        lastAction: 'talking',
+        localFallback,
+      });
     },
-    [pauseListeningImmediately, triggerCue, awardCoins, speakPipLine]
+    [
+      pauseListeningImmediately,
+      stopSmartGate,
+      awardCoins,
+      invokeSmartAiOrFallback,
+    ]
   );
 
   const startHandsFreeListening = useCallback(() => {
@@ -883,6 +1291,7 @@ export default function App() {
         if (!isPipSpeakingRef.current && !parrotEchoActiveRef.current) {
           setVoiceStatus('listening');
           setVoiceNotice(null);
+          startSmartGateIfEligible();
         }
       };
 
@@ -1006,6 +1415,7 @@ export default function App() {
     handleSettledUserSpeech,
     pauseListeningImmediately,
     scheduleResumeListening,
+    startSmartGateIfEligible,
   ]);
 
   startHandsFreeListeningRef.current = startHandsFreeListening;
@@ -1018,8 +1428,12 @@ export default function App() {
       }
       const wasActive = parrotEchoActiveRef.current;
       parrotEchoActiveRef.current = false;
+      soundFx.setAudioDucked(false);
+      mouthAmplitudeRef.current = null;
+      setParrotEchoLevel(0);
       voiceMimic.cancelAll();
       setParrotEchoState('idle');
+      setHasEchoReplay(voiceMimic.hasLastRecording());
 
       if (wasActive && isPipSpeakingRef.current) {
         isPipSpeakingRef.current = false;
@@ -1053,6 +1467,24 @@ export default function App() {
 
   const startParrotEchoTurnRef = useRef<() => void>(() => {});
 
+  const triggerParrotMicFallbackCue = useCallback(() => {
+    setParrotMicFallback(true);
+    if (parrotMicFallbackTimerRef.current !== null) {
+      window.clearTimeout(parrotMicFallbackTimerRef.current);
+    }
+    parrotMicFallbackTimerRef.current = window.setTimeout(() => {
+      setParrotMicFallback(false);
+      parrotMicFallbackTimerRef.current = null;
+    }, 2400);
+  }, []);
+
+  const updateEchoUiLevel = useCallback((level: number) => {
+    const now = performance.now();
+    if (now - lastEchoUiLevelAtRef.current < 55 && level > 0.02) return;
+    lastEchoUiLevelAtRef.current = now;
+    setParrotEchoLevel(Math.max(0, Math.min(1, level)));
+  }, []);
+
   const startParrotEchoTurn = useCallback(() => {
     if (
       !parrotEchoActiveRef.current ||
@@ -1067,116 +1499,156 @@ export default function App() {
       return;
     }
 
-    // Pause hands-free SpeechRecognition cleanly BEFORE opening voiceMimic's mic stream
+    // Pause hands-free SpeechRecognition & smart_gate cleanly BEFORE opening voiceMimic's echo stream
     pauseListeningImmediately();
-    voiceMimic.setPlaybackRate(
-      getPetVoiceProfile(saveStateRef.current.activePetId).mimicPlaybackRate
+    stopSmartGate();
+    const activePetId = saveStateRef.current.activePetId;
+    voiceMimic.setPetProfile(
+      activePetId,
+      getPetVoiceProfile(activePetId).mimicPlaybackRate
     );
 
-    void voiceMimic.startListening({
-      onListeningStart: () => {
-        if (!parrotEchoActiveRef.current) {
-          voiceMimic.cancelAll();
-          return;
-        }
-        setParrotEchoState('listening');
-        setVoiceStatus('listening');
-        setVoiceNotice('Echo');
-        setSpeechText('Parrot Echo is ON! Say something silly and I will copy you!');
-      },
-      onPlaybackStart: () => {
-        if (!parrotEchoActiveRef.current) {
-          voiceMimic.cancelAll();
-          return;
-        }
-        isPipSpeakingRef.current = true;
-        setIsSpeaking(true);
-        setParrotEchoState('talking');
-        setVoiceStatus('talking');
-        triggerCue('giggle', 'silly');
-        setSpeechText('Hee-hee! Copy-cat echo!');
-      },
-      onPlaybackEnd: () => {
-        isPipSpeakingRef.current = false;
-        setIsSpeaking(false);
-        if (
-          parrotEchoActiveRef.current &&
-          gameStateRef.current === 'playing' &&
-          !mutedRef.current &&
-          !showRenameRef.current &&
-          !showShopRef.current &&
-          !showParentControlsRef.current
-        ) {
-          setParrotEchoState('listening');
-          parrotEchoRestartTimerRef.current = window.setTimeout(() => {
-            parrotEchoRestartTimerRef.current = null;
-            startParrotEchoTurnRef.current();
-          }, 260);
-        } else {
-          setParrotEchoState('idle');
-        }
-      },
-      onNoSpeech: () => {
-        if (
-          parrotEchoActiveRef.current &&
-          gameStateRef.current === 'playing' &&
-          !mutedRef.current &&
-          !showRenameRef.current &&
-          !showShopRef.current &&
-          !showParentControlsRef.current
-        ) {
-          parrotEchoRestartTimerRef.current = window.setTimeout(() => {
-            parrotEchoRestartTimerRef.current = null;
-            startParrotEchoTurnRef.current();
-          }, 420);
-        } else {
-          setParrotEchoState('idle');
-        }
-      },
-      onError: (code: VoiceMimicErrorCode) => {
-        if (parrotEchoRestartTimerRef.current !== null) {
-          window.clearTimeout(parrotEchoRestartTimerRef.current);
-          parrotEchoRestartTimerRef.current = null;
-        }
-        parrotEchoActiveRef.current = false;
-        voiceMimic.cancelAll();
-        isPipSpeakingRef.current = false;
-        setIsSpeaking(false);
-        setParrotEchoState('idle');
-
-        if (code === 'permission_denied') {
-          voiceUnavailableRef.current = true;
-          setVoiceStatus('unavailable');
-          setVoiceNotice('Mic Off');
-          setSpeechText(
-            'Allow microphone access so I can echo your silly voice! Tap & Play anytime!'
-          );
-        } else if (code === 'no_microphone') {
-          voiceUnavailableRef.current = true;
-          setVoiceStatus('unavailable');
-          setVoiceNotice('Mic Off');
-          setSpeechText(
-            'No microphone found right now — let us keep playing with snacks and toys!'
-          );
-        } else {
-          setVoiceNotice(voiceUnavailableRef.current ? 'Tap & Play' : null);
-          setSpeechText(
-            'Oops! Parrot Echo mic is not ready on this browser — let us keep playing!'
-          );
-          if (
-            !mutedRef.current &&
-            !voiceUnavailableRef.current &&
-            gameStateRef.current === 'playing' &&
-            !showRenameRef.current &&
-          !showShopRef.current &&
-          !showParentControlsRef.current
-          ) {
-            scheduleResumeListening(260);
+    void voiceMimic.startListening(
+      {
+        mode: 'echo',
+        petId: activePetId,
+        onListeningStart: () => {
+          if (!parrotEchoActiveRef.current) {
+            voiceMimic.cancelAll();
+            return;
           }
-        }
+          soundFx.setAudioDucked(true, 'record');
+          mouthAmplitudeRef.current = null;
+          setParrotEchoLevel(0.08);
+          setParrotEchoState('listening');
+          setVoiceStatus('listening');
+          setVoiceNotice('Echo');
+          setSpeechText(
+            'Parrot Echo is ON! Say something silly and I will copy you!'
+          );
+        },
+        onVoiceActivity: (level) => {
+          if (parrotEchoActiveRef.current) {
+            updateEchoUiLevel(level);
+          }
+        },
+        onPlaybackStart: () => {
+          if (!parrotEchoActiveRef.current) {
+            voiceMimic.cancelAll();
+            return;
+          }
+          soundFx.setAudioDucked(true, 'playback');
+          isPipSpeakingRef.current = true;
+          setIsSpeaking(true);
+          setParrotEchoState('talking');
+          setVoiceStatus('talking');
+          setHasEchoReplay(voiceMimic.hasLastRecording());
+          triggerCue('giggle', 'silly');
+          setSpeechText('Hee-hee! Copy-cat echo!');
+        },
+        onPlaybackAmplitude: (level) => {
+          mouthAmplitudeRef.current = level;
+          updateEchoUiLevel(level);
+        },
+        onPlaybackEnd: () => {
+          mouthAmplitudeRef.current = null;
+          setParrotEchoLevel(0);
+          soundFx.setAudioDucked(false);
+          isPipSpeakingRef.current = false;
+          setIsSpeaking(false);
+          setHasEchoReplay(voiceMimic.hasLastRecording());
+          if (
+            parrotEchoActiveRef.current &&
+            gameStateRef.current === 'playing' &&
+            !mutedRef.current &&
+            !showRenameRef.current &&
+            !showShopRef.current &&
+            !showParentControlsRef.current
+          ) {
+            setParrotEchoState('listening');
+            parrotEchoRestartTimerRef.current = window.setTimeout(() => {
+              parrotEchoRestartTimerRef.current = null;
+              startParrotEchoTurnRef.current();
+            }, 260);
+          } else {
+            setParrotEchoState('idle');
+          }
+        },
+        onNoSpeech: () => {
+          mouthAmplitudeRef.current = null;
+          setParrotEchoLevel(0);
+          soundFx.setAudioDucked(false);
+          if (
+            parrotEchoActiveRef.current &&
+            gameStateRef.current === 'playing' &&
+            !mutedRef.current &&
+            !showRenameRef.current &&
+            !showShopRef.current &&
+            !showParentControlsRef.current
+          ) {
+            parrotEchoRestartTimerRef.current = window.setTimeout(() => {
+              parrotEchoRestartTimerRef.current = null;
+              startParrotEchoTurnRef.current();
+            }, 420);
+          } else {
+            setParrotEchoState('idle');
+          }
+        },
+        onError: (code: VoiceMimicErrorCode) => {
+          if (parrotEchoRestartTimerRef.current !== null) {
+            window.clearTimeout(parrotEchoRestartTimerRef.current);
+            parrotEchoRestartTimerRef.current = null;
+          }
+          parrotEchoActiveRef.current = false;
+          soundFx.setAudioDucked(false);
+          mouthAmplitudeRef.current = null;
+          setParrotEchoLevel(0);
+          voiceMimic.cancelAll();
+          isPipSpeakingRef.current = false;
+          setIsSpeaking(false);
+          setParrotEchoState('idle');
+          triggerParrotMicFallbackCue();
+
+          if (code === 'permission_denied' || code === 'no_microphone') {
+            voiceUnavailableRef.current = true;
+            setVoiceStatus('unavailable');
+            setVoiceNotice('Tap & Play');
+            setSpeechText(
+              'Let us play with yummy snacks, bubbles, and toys!'
+            );
+          } else {
+            setVoiceNotice(voiceUnavailableRef.current ? 'Tap & Play' : null);
+            setSpeechText(
+              'Let us play with yummy snacks, bubbles, and toys!'
+            );
+            if (
+              !mutedRef.current &&
+              !voiceUnavailableRef.current &&
+              gameStateRef.current === 'playing' &&
+              !showRenameRef.current &&
+              !showShopRef.current &&
+              !showParentControlsRef.current
+            ) {
+              scheduleResumeListening(260);
+            }
+          }
+        },
       },
-    });
-  }, [pauseListeningImmediately, scheduleResumeListening, stopParrotEcho, triggerCue]);
+      {
+        mode: 'echo',
+        petId: activePetId,
+        playbackRate: getPetVoiceProfile(activePetId).mimicPlaybackRate,
+      }
+    );
+  }, [
+    pauseListeningImmediately,
+    scheduleResumeListening,
+    stopParrotEcho,
+    stopSmartGate,
+    triggerCue,
+    triggerParrotMicFallbackCue,
+    updateEchoUiLevel,
+  ]);
 
   startParrotEchoTurnRef.current = startParrotEchoTurn;
 
@@ -1196,8 +1668,9 @@ export default function App() {
       return;
     }
 
-    // Stop any current SpeechRecognition & TTS cleanly before opening voiceMimic's mic stream
+    // Stop any current SpeechRecognition, smart_gate & TTS cleanly before opening voiceMimic's mic stream
     pauseListeningImmediately();
+    stopSmartGate();
     speechTurnTokenRef.current += 1;
     if (speechStartDelayRef.current !== null) {
       window.clearTimeout(speechStartDelayRef.current);
@@ -1224,6 +1697,7 @@ export default function App() {
 
     voiceMimic.unlock();
     parrotEchoActiveRef.current = true;
+    setParrotMicFallback(false);
     setParrotEchoState('listening');
     setVoiceStatus('listening');
     setVoiceNotice('Echo');
@@ -1233,13 +1707,90 @@ export default function App() {
       parrotEchoRestartTimerRef.current = null;
       startParrotEchoTurnRef.current();
     }, 60);
-  }, [dismissGuide, pauseListeningImmediately, stopParrotEcho]);
+  }, [dismissGuide, pauseListeningImmediately, stopParrotEcho, stopSmartGate]);
+
+  const handleReplayParrotEcho = useCallback(() => {
+    if (mutedRef.current || !voiceMimic.hasLastRecording()) {
+      setHasEchoReplay(false);
+      return;
+    }
+    soundFx.unlock();
+    dismissGuide();
+    pauseListeningImmediately();
+    stopSmartGate();
+    pcmStreamPlayer.stop();
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // Ignore
+      }
+    }
+
+    const played = voiceMimic.replayLast(
+      {
+        onPlaybackStart: () => {
+          soundFx.setAudioDucked(true, 'playback');
+          isPipSpeakingRef.current = true;
+          setIsSpeaking(true);
+          setParrotEchoState('talking');
+          setVoiceStatus('talking');
+          triggerCue('giggle', 'silly');
+          setSpeechText('Hehe! Silly echo replay!');
+        },
+        onPlaybackAmplitude: (level) => {
+          mouthAmplitudeRef.current = level;
+          updateEchoUiLevel(level);
+        },
+        onPlaybackEnd: () => {
+          mouthAmplitudeRef.current = null;
+          setParrotEchoLevel(0);
+          soundFx.setAudioDucked(false);
+          isPipSpeakingRef.current = false;
+          setIsSpeaking(false);
+          setParrotEchoState('idle');
+          setHasEchoReplay(voiceMimic.hasLastRecording());
+          if (mutedRef.current) {
+            setVoiceStatus('muted');
+          } else if (voiceUnavailableRef.current) {
+            setVoiceStatus('unavailable');
+          } else if (gameStateRef.current === 'playing') {
+            setVoiceStatus('listening');
+            scheduleResumeListening(220);
+          }
+        },
+      },
+      {
+        sillyPitchHop: true,
+        petId: saveStateRef.current.activePetId,
+      }
+    );
+
+    if (!played) {
+      setHasEchoReplay(false);
+    }
+  }, [
+    dismissGuide,
+    pauseListeningImmediately,
+    scheduleResumeListening,
+    stopSmartGate,
+    triggerCue,
+    updateEchoUiLevel,
+  ]);
 
   const stopAllVoiceAndAudio = useCallback(() => {
     speechTurnTokenRef.current += 1;
     clearVoiceTimers();
     stopParrotEcho(false);
+    stopSmartGate();
     pauseListeningImmediately();
+    soundFx.setAudioDucked(false);
+    mouthAmplitudeRef.current = null;
+    setParrotEchoLevel(0);
+    if (smartAiAbortRef.current) {
+      smartAiAbortRef.current.abort();
+      smartAiAbortRef.current = null;
+    }
     if (serverTtsAbortRef.current) {
       serverTtsAbortRef.current.abort();
       serverTtsAbortRef.current = null;
@@ -1255,7 +1806,7 @@ export default function App() {
         // Ignore
       }
     }
-  }, [clearVoiceTimers, pauseListeningImmediately, stopParrotEcho]);
+  }, [clearVoiceTimers, pauseListeningImmediately, stopParrotEcho, stopSmartGate]);
 
   // Keep hands-free listening synced with playing/muted/rename/shop/hatching/parent-controls state
   useEffect(() => {
@@ -1625,12 +2176,22 @@ export default function App() {
         x,
         y
       );
-      speakPipLine(
-        isFavSnack
-          ? `Ooh my favorite ${snack.name}! Yummy-yum!`
-          : getFeedReaction(snack.name),
-        isIceCream ? 'silly' : isWarmMilk ? 'cozy' : 'yummy'
-      );
+      if (isFavSnack) {
+        void invokeSmartAiOrFallback({
+          event: { kind: 'favorite_snack', actionLabel: snack.name },
+          lastAction: `ate favorite snack ${snack.name}`,
+          localFallback: () => ({
+            text: `Ooh my favorite ${snack.name}! Yummy-yum!`,
+            emotion: isIceCream ? 'silly' : 'happy',
+            cue: 'eat',
+          }),
+        });
+      } else {
+        speakPipLine(
+          getFeedReaction(snack.name),
+          isIceCream ? 'silly' : isWarmMilk ? 'cozy' : 'yummy'
+        );
+      }
 
       // Bite 1 (0 ms): Full snack near Pip's mouth, wide mouth, crunch/sip SFX, shrink to ~72%
       setActiveEatingFood({ id: eatId, snack, biteStage: 0 });
@@ -2033,17 +2594,22 @@ export default function App() {
         if (coinReward > 0) {
           awardCoins(coinReward, x, Math.max(96, y - 36));
         }
-        speakPipLine(
-          'Hooray! Every single toy is tidy in the Toy Box! What a super helper!',
-          'celebrate'
-        );
+        void invokeSmartAiOrFallback({
+          event: { kind: 'cleanup_complete', actionLabel: 'Clean-Up finished' },
+          lastAction: 'finished cleaning up all toys into the Toy Box',
+          localFallback: () => ({
+            text: 'Hooray! Every single toy is tidy in the Toy Box! What a super helper!',
+            emotion: 'excited',
+            cue: 'rainbow_celebrate',
+          }),
+        });
       } else {
         soundFx.playToyBoxPop();
         triggerCue('jump_happy', 'excited');
         setSpeechText(`Pop! ${toyLabel} is snug in the Toy Box!`);
       }
     },
-    [dismissGuide, awardCoins, triggerCue, speakPipLine]
+    [dismissGuide, awardCoins, triggerCue, invokeSmartAiOrFallback]
   );
 
   const handleToyDrop = useCallback(
@@ -2262,9 +2828,17 @@ export default function App() {
       soundFx.playCelebrate();
       triggerCue('rainbow_celebrate', 'excited');
       setSpeechText(pet.greeting);
-      speakPipLine(pet.greeting, 'celebrate');
+      void invokeSmartAiOrFallback({
+        event: { kind: 'egg_hatch', actionLabel: `hatched ${pet.name}` },
+        lastAction: `just hatched from mystery egg as ${pet.name} the ${pet.species}`,
+        localFallback: () => ({
+          text: pet.greeting,
+          emotion: 'excited',
+          cue: 'rainbow_celebrate',
+        }),
+      });
     },
-    [activeMode, triggerCue, speakPipLine]
+    [activeMode, triggerCue, invokeSmartAiOrFallback]
   );
 
   const handleSelectPet = useCallback(
@@ -2358,19 +2932,35 @@ export default function App() {
     if (nextBedtime) {
       soundFx.playLullabyHush();
       triggerCue('yawn', 'sleepy');
-      setSpeechText(
-        `Shhh... tucked in cozy! Sleepy yawn and starry bedtime for ${saveStateRef.current.petName}.`
-      );
+      const fallbackBedLine = `Shhh... tucked in cozy! Sleepy yawn and starry bedtime for ${saveStateRef.current.petName}.`;
+      setSpeechText(fallbackBedLine);
       showGuideOnce('bed_toggle', 220);
+      void invokeSmartAiOrFallback({
+        event: { kind: 'bed_toggle', actionLabel: 'bedtime_on' },
+        lastAction: 'tucked into cozy nighttime bed',
+        localFallback: () => ({
+          text: fallbackBedLine,
+          emotion: 'sleepy',
+          cue: 'yawn',
+        }),
+      });
     } else {
       setStarGlowActive(false);
       soundFx.playSparkleChime();
       triggerCue('wave', 'happy');
-      setSpeechText(
-        `Good morning sunshine! Let us play with ${saveStateRef.current.petName}!`
-      );
+      const fallbackWakeLine = `Good morning sunshine! Let us play with ${saveStateRef.current.petName}!`;
+      setSpeechText(fallbackWakeLine);
+      void invokeSmartAiOrFallback({
+        event: { kind: 'bed_toggle', actionLabel: 'bedtime_off' },
+        lastAction: 'woke up for sunny daytime play',
+        localFallback: () => ({
+          text: fallbackWakeLine,
+          emotion: 'happy',
+          cue: 'wave',
+        }),
+      });
     }
-  }, [activeMode, dismissGuide, showGuideOnce, triggerCue]);
+  }, [activeMode, dismissGuide, showGuideOnce, triggerCue, invokeSmartAiOrFallback]);
 
   const handleBedtimeActivity = useCallback(
     (id: BedtimeActivityId) => {
@@ -2444,6 +3034,53 @@ export default function App() {
     saveStateRef.current = nextState;
     setSaveState(nextState);
     soundFx.playCoin();
+  }, []);
+
+  const handleChangeAiBrainTier = useCallback((aiBrainTier: AiBrainTier) => {
+    const { nextState } = updateSmartAiSettingsAndPersist(
+      saveStateRef.current,
+      { aiBrainTier },
+      typeof window !== 'undefined' ? window.localStorage : null
+    );
+    saveStateRef.current = nextState;
+    setSaveState(nextState);
+  }, []);
+
+  const handleChangeAiVoiceMode = useCallback((aiVoiceMode: AiVoiceMode) => {
+    const { nextState } = updateSmartAiSettingsAndPersist(
+      saveStateRef.current,
+      { aiVoiceMode },
+      typeof window !== 'undefined' ? window.localStorage : null
+    );
+    saveStateRef.current = nextState;
+    setSaveState(nextState);
+  }, []);
+
+  const handleChangeDailyAiCallCap = useCallback(
+    (dailyAiCallCap: DailyAiCallCap) => {
+      const { nextState } = updateSmartAiSettingsAndPersist(
+        saveStateRef.current,
+        { dailyAiCallCap },
+        typeof window !== 'undefined' ? window.localStorage : null
+      );
+      saveStateRef.current = nextState;
+      setSaveState(nextState);
+    },
+    []
+  );
+
+  const handleResetDailyAiCounter = useCallback(() => {
+    const reset = resetDailyAiUsage(saveStateRef.current, getTodayDateKey());
+    const { nextState } = updateSmartAiSettingsAndPersist(
+      reset,
+      {
+        dailyAiCallCount: reset.dailyAiCallCount,
+        dailyAiCallDate: reset.dailyAiCallDate,
+      },
+      typeof window !== 'undefined' ? window.localStorage : null
+    );
+    saveStateRef.current = nextState;
+    setSaveState(nextState);
   }, []);
 
   // === PARENT EXIT / RESET ===
@@ -2526,6 +3163,24 @@ export default function App() {
           dismissGuide();
           setSpeechText(message);
           if (cue) triggerCue(cue, 'happy');
+          const propKey = `${room}:${message.slice(0, 32)}`;
+          const isRepeat = seenFirstPropRef.current.has(propKey);
+          if (!isRepeat) {
+            seenFirstPropRef.current.add(propKey);
+            void invokeSmartAiOrFallback({
+              event: {
+                kind: 'first_prop_tap',
+                actionLabel: message.slice(0, 48),
+                isRepeat: false,
+              },
+              lastAction: `tapped room prop: ${message.slice(0, 60)}`,
+              localFallback: () => ({
+                text: message,
+                emotion: 'happy',
+                cue: cue ?? 'jump_happy',
+              }),
+            });
+          }
         }}
       />
 
@@ -2543,6 +3198,7 @@ export default function App() {
             animationCue={animationCue}
             cueToken={cueToken}
             isSpeaking={isSpeaking}
+            mouthAmplitudeRef={mouthAmplitudeRef}
             isNapping={false}
             bedtimeMode={bedtimeMode}
             room={room}
@@ -2719,10 +3375,14 @@ export default function App() {
           voiceStatus={voiceStatus}
           voiceNotice={voiceNotice}
           parrotEchoState={parrotEchoState}
+          parrotEchoLevel={parrotEchoLevel}
+          hasEchoReplay={hasEchoReplay}
+          parrotMicFallback={parrotMicFallback}
           tickleProgress={tickleProgress}
           petAnchoredCorner={stageClearance.anchoredCorner}
           onSelectMode={handleSelectMode}
           onToggleParrotEcho={handleToggleParrotEcho}
+          onReplayParrotEcho={handleReplayParrotEcho}
           onToggleMute={() => {
             setMuted((prev) => {
               const next = !prev;
@@ -2879,7 +3539,18 @@ export default function App() {
       {showParentControls && (
         <ParentControlsModal
           coins={saveState.coins}
+          aiBrainTier={saveState.aiBrainTier}
+          aiVoiceMode={saveState.aiVoiceMode}
+          dailyAiCallCap={saveState.dailyAiCallCap}
+          dailyAiCallCount={
+            resolveDailyAiUsage(saveState, getTodayDateKey()).dailyAiCallCount
+          }
+          isOnline={isOnline}
           onAddBonusCoins={handleDevAddBonusCoins}
+          onChangeAiBrainTier={handleChangeAiBrainTier}
+          onChangeAiVoiceMode={handleChangeAiVoiceMode}
+          onChangeDailyAiCallCap={handleChangeDailyAiCallCap}
+          onResetDailyAiCounter={handleResetDailyAiCounter}
           onClose={() => setShowParentControls(false)}
         />
       )}

@@ -1,12 +1,15 @@
 import {
   computeRms,
+  computeSillyReplayRate,
   createAdaptiveVadState,
   extractTrimmedPcm,
+  getSpeciesEchoPreset,
   mergePcmChunks,
   resolveMimicPlaybackRate,
   stepAdaptiveVad,
   VOICE_MIMIC_CONFIG,
   type AdaptiveVadState,
+  type SpeciesEchoPreset,
 } from './voiceMimicUtils';
 
 // === TYPES ===
@@ -14,6 +17,7 @@ export type VoiceMimicMode = 'echo' | 'smart_gate';
 
 export interface VoiceMimicStartOptions {
   mode?: VoiceMimicMode;
+  petId?: string;
   playbackRate?: number;
 }
 
@@ -26,16 +30,20 @@ export type VoiceMimicErrorCode =
 
 export interface VoiceMimicCallbacks {
   mode?: VoiceMimicMode;
+  petId?: string;
   playbackRate?: number;
   onListeningStart?: () => void;
   onVoiceActivity?: (level: number) => void;
   onSpeechGateChange?: (active: boolean) => void;
   onNoiseRejected?: () => void;
   onPlaybackStart?: () => void;
+  onPlaybackAmplitude?: (level: number) => void;
   onPlaybackEnd?: () => void;
   onNoSpeech?: () => void;
   onError?: (code: VoiceMimicErrorCode, friendlyMessage: string) => void;
 }
+
+const LAST_RECORDING_TTL_MS = 45_000;
 
 // === INLINE AUDIOWORKLET PROCESSOR (OFF-MAIN-THREAD, ZERO DEPRECATION WARNINGS) ===
 const WORKLET_PROCESSOR_NAME = 'pip-voice-copy-processor';
@@ -80,14 +88,26 @@ export class VoiceMimicEngine {
   private highPassFilter: BiquadFilterNode | null = null;
   private lowPassFilter: BiquadFilterNode | null = null;
   private workletNode: AudioWorkletNode | null = null;
+  private activePreset: SpeciesEchoPreset = getSpeciesEchoPreset('pip');
   private playbackRate: number = VOICE_MIMIC_CONFIG.playbackRate;
 
   public setPlaybackRate(rate?: number): void {
     this.playbackRate = resolveMimicPlaybackRate(rate);
   }
+
+  public setPetProfile(petId?: string, playbackRateOverride?: number): void {
+    this.activePreset = getSpeciesEchoPreset(petId);
+    this.playbackRate = resolveMimicPlaybackRate(
+      playbackRateOverride ?? this.activePreset.playbackRate
+    );
+  }
+
   private fallbackProcessor: ScriptProcessorNode | null = null;
   private silentGainNode: GainNode | null = null;
   private playbackSource: AudioBufferSourceNode | null = null;
+  private playbackNodes: AudioNode[] = [];
+  private playbackAnalyser: AnalyserNode | null = null;
+  private playbackRafId: number | null = null;
   private playbackTimer: number | null = null;
   private noSpeechTimer: number | null = null;
   private maxRecordTimer: number | null = null;
@@ -102,6 +122,7 @@ export class VoiceMimicEngine {
   private sessionToken = 0;
   private activeCallbacks: VoiceMimicCallbacks | null = null;
   private lastAudioBuffer: AudioBuffer | null = null;
+  private lastRecordingExpiresAt = 0;
 
   // === AUDIO CONTEXT ===
   private ensureContext(): AudioContext | null {
@@ -154,8 +175,19 @@ export class VoiceMimicEngine {
     return this.isRecording || this.isStarting;
   }
 
+  public getMode(): VoiceMimicMode {
+    return this.mode;
+  }
+
   public hasLastRecording(): boolean {
-    return this.lastAudioBuffer !== null;
+    return (
+      this.lastAudioBuffer !== null && Date.now() < this.lastRecordingExpiresAt
+    );
+  }
+
+  public clearLastRecording(): void {
+    this.lastAudioBuffer = null;
+    this.lastRecordingExpiresAt = 0;
   }
 
   public unlock(): void {
@@ -178,6 +210,13 @@ export class VoiceMimicEngine {
     if (this.playbackTimer !== null) {
       window.clearTimeout(this.playbackTimer);
       this.playbackTimer = null;
+    }
+  }
+
+  private stopPlaybackAmplitudeLoop(): void {
+    if (this.playbackRafId !== null) {
+      cancelAnimationFrame(this.playbackRafId);
+      this.playbackRafId = null;
     }
   }
 
@@ -247,6 +286,7 @@ export class VoiceMimicEngine {
 
   public stopPlayback(): void {
     this.clearPlaybackTimer();
+    this.stopPlaybackAmplitudeLoop();
     if (this.playbackSource) {
       try {
         this.playbackSource.onended = null;
@@ -256,6 +296,24 @@ export class VoiceMimicEngine {
         // Ignore already-stopped source
       }
       this.playbackSource = null;
+    }
+    if (this.playbackNodes.length > 0) {
+      for (const node of this.playbackNodes) {
+        try {
+          node.disconnect();
+        } catch {
+          // Ignore disconnect error
+        }
+      }
+      this.playbackNodes = [];
+    }
+    if (this.playbackAnalyser) {
+      try {
+        this.playbackAnalyser.disconnect();
+      } catch {
+        // Ignore disconnect error
+      }
+      this.playbackAnalyser = null;
     }
   }
 
@@ -314,11 +372,12 @@ export class VoiceMimicEngine {
     const myToken = this.sessionToken;
     const mode: VoiceMimicMode = options?.mode ?? callbacks.mode ?? 'echo';
     this.mode = mode;
-    if (
-      options?.playbackRate !== undefined ||
-      callbacks.playbackRate !== undefined
-    ) {
-      this.setPlaybackRate(options?.playbackRate ?? callbacks.playbackRate);
+    const requestedPetId = options?.petId ?? callbacks.petId;
+    const requestedRate = options?.playbackRate ?? callbacks.playbackRate;
+    if (requestedPetId !== undefined) {
+      this.setPetProfile(requestedPetId, requestedRate);
+    } else if (requestedRate !== undefined) {
+      this.setPlaybackRate(requestedRate);
     }
     this.isStarting = true;
     this.activeCallbacks = callbacks;
@@ -327,7 +386,7 @@ export class VoiceMimicEngine {
       this.isStarting = false;
       callbacks.onError?.(
         'unsupported',
-        'Microphone is not available here. Tap the keyboard icon to type a phrase for Pip to copy!'
+        'Tap and play with snacks, bubbles, and toys!'
       );
       return false;
     }
@@ -337,7 +396,7 @@ export class VoiceMimicEngine {
       this.isStarting = false;
       callbacks.onError?.(
         'unsupported',
-        'Audio is not ready in this browser. Tap the keyboard icon to play!'
+        'Tap and play with snacks, bubbles, and toys!'
       );
       return false;
     }
@@ -451,17 +510,17 @@ export class VoiceMimicEngine {
       if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
         callbacks.onError?.(
           'permission_denied',
-          'Allow microphone access so Pip can copy your voice, or tap the keyboard icon!'
+          'Tap and play with snacks, bubbles, and toys!'
         );
       } else if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
         callbacks.onError?.(
           'no_microphone',
-          'No microphone found right now. Tap the keyboard icon to type a phrase!'
+          'Tap and play with snacks, bubbles, and toys!'
         );
       } else {
         callbacks.onError?.(
           'capture_failed',
-          'Could not hear the microphone just now. Tap the mic to try again!'
+          'Tap and play with snacks, bubbles, and toys!'
         );
       }
       return false;
@@ -519,15 +578,25 @@ export class VoiceMimicEngine {
     const buffer = ctx.createBuffer(1, trimmed.length, ctx.sampleRate);
     buffer.getChannelData(0).set(trimmed);
     this.lastAudioBuffer = buffer;
+    this.lastRecordingExpiresAt = Date.now() + LAST_RECORDING_TTL_MS;
     this.playBufferInPetVoice(buffer, callbacks ?? undefined);
   }
 
-  public replayLast(callbacks?: {
-    onPlaybackStart?: () => void;
-    onPlaybackEnd?: () => void;
-  }): boolean {
-    if (!this.lastAudioBuffer) return false;
-    this.playBufferInPetVoice(this.lastAudioBuffer, callbacks);
+  public replayLast(
+    callbacks?: {
+      onPlaybackStart?: () => void;
+      onPlaybackAmplitude?: (level: number) => void;
+      onPlaybackEnd?: () => void;
+    },
+    options?: { sillyPitchHop?: boolean; petId?: string }
+  ): boolean {
+    if (!this.hasLastRecording() || !this.lastAudioBuffer) return false;
+    if (options?.petId !== undefined) {
+      this.setPetProfile(options.petId);
+    }
+    this.playBufferInPetVoice(this.lastAudioBuffer, callbacks, {
+      sillyHop: options?.sillyPitchHop ?? true,
+    });
     return true;
   }
 
@@ -535,56 +604,149 @@ export class VoiceMimicEngine {
     buffer: AudioBuffer,
     callbacks?: {
       onPlaybackStart?: () => void;
+      onPlaybackAmplitude?: (level: number) => void;
       onPlaybackEnd?: () => void;
-    }
+    },
+    options?: { sillyHop?: boolean }
   ): void {
     const ctx = this.ensureContext();
     if (!ctx) {
+      callbacks?.onPlaybackAmplitude?.(0);
       callbacks?.onPlaybackEnd?.();
       return;
     }
 
     this.stopPlayback();
 
+    const preset = this.activePreset;
+    const effectiveRate = options?.sillyHop
+      ? computeSillyReplayRate(this.playbackRate, preset.replayHopMultiplier)
+      : this.playbackRate;
+
     const source = ctx.createBufferSource();
     source.buffer = buffer;
-    source.playbackRate.value = this.playbackRate;
+    source.playbackRate.value = effectiveRate;
+    if (preset.detuneCents !== 0 && 'detune' in source) {
+      try {
+        source.detune.value = preset.detuneCents;
+      } catch {
+        // Ignore detune unsupported
+      }
+    }
 
-    // Gentle brightness + warmth filter so high-pitched pet voice sounds crisp and cute
-    const presenceFilter = ctx.createBiquadFilter();
-    presenceFilter.type = 'highshelf';
-    presenceFilter.frequency.value = 1800;
-    presenceFilter.gain.value = 3.5;
+    // Species-matched tone shaping filter
+    const toneFilter = ctx.createBiquadFilter();
+    toneFilter.type = preset.filterType;
+    toneFilter.frequency.value = preset.filterFreqHz;
+    toneFilter.gain.value = preset.filterGainDb;
+    toneFilter.Q.value = preset.filterQ;
 
-    const outputGain = ctx.createGain();
-    outputGain.gain.value = 1.05;
+    const dryGain = ctx.createGain();
+    dryGain.gain.value = 1.05;
 
-    source.connect(presenceFilter);
-    presenceFilter.connect(outputGain);
-    outputGain.connect(ctx.destination);
+    const masterOut = ctx.createGain();
+    masterOut.gain.value = 1.0;
+
+    const analyser = ctx.createAnalyser();
+    analyser.fftSize = 256;
+    analyser.smoothingTimeConstant = 0.45;
+
+    source.connect(toneFilter);
+    toneFilter.connect(dryGain);
+    dryGain.connect(masterOut);
+
+    const createdNodes: AudioNode[] = [toneFilter, dryGain, masterOut];
+
+    // Optional bouncy/bubbly/shimmer echo delay branch (species-specific)
+    let echoTailMs = 0;
+    if (preset.echoDelayMs > 0 && preset.echoWetGain > 0) {
+      const delay = ctx.createDelay(0.5);
+      delay.delayTime.value = preset.echoDelayMs / 1000;
+
+      const feedback = ctx.createGain();
+      feedback.gain.value = Math.min(0.35, Math.max(0, preset.echoFeedback));
+
+      const wetGain = ctx.createGain();
+      wetGain.gain.value = Math.min(0.45, Math.max(0, preset.echoWetGain));
+
+      toneFilter.connect(delay);
+      delay.connect(feedback);
+      feedback.connect(delay);
+      delay.connect(wetGain);
+      wetGain.connect(masterOut);
+
+      createdNodes.push(delay, feedback, wetGain);
+      echoTailMs = Math.round(preset.echoDelayMs * 1.8);
+    }
+
+    // Optional sparkly chime accent for Luma
+    if (preset.shimmerAccent) {
+      try {
+        const now = ctx.currentTime;
+        const sparkleNotes = [1174.66, 1567.98];
+        sparkleNotes.forEach((freq, idx) => {
+          const osc = ctx.createOscillator();
+          const oscGain = ctx.createGain();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(freq, now + idx * 0.09);
+          oscGain.gain.setValueAtTime(0.0001, now + idx * 0.09);
+          oscGain.gain.linearRampToValueAtTime(0.045, now + idx * 0.09 + 0.02);
+          oscGain.gain.exponentialRampToValueAtTime(
+            0.0001,
+            now + idx * 0.09 + 0.24
+          );
+          osc.connect(oscGain);
+          oscGain.connect(masterOut);
+          osc.start(now + idx * 0.09);
+          osc.stop(now + idx * 0.09 + 0.26);
+          createdNodes.push(osc, oscGain);
+        });
+      } catch {
+        // Ignore shimmer accent errors
+      }
+    }
+
+    masterOut.connect(analyser);
+    analyser.connect(ctx.destination);
+
+    this.playbackNodes = createdNodes;
+    this.playbackAnalyser = analyser;
+    this.playbackSource = source;
+
+    const sampleBuf = new Float32Array(analyser.fftSize);
+    const pumpAmplitude = () => {
+      if (!this.playbackAnalyser || finished) return;
+      this.playbackAnalyser.getFloatTimeDomainData(sampleBuf);
+      const rms = computeRms(sampleBuf);
+      const level = Math.min(1, rms * 4.5);
+      callbacks?.onPlaybackAmplitude?.(level);
+      this.playbackRafId = requestAnimationFrame(pumpAmplitude);
+    };
 
     let finished = false;
     const handleFinish = () => {
       if (finished) return;
       finished = true;
       this.clearPlaybackTimer();
-      this.playbackSource = null;
+      this.stopPlaybackAmplitudeLoop();
+      callbacks?.onPlaybackAmplitude?.(0);
+      this.stopPlayback();
       callbacks?.onPlaybackEnd?.();
     };
 
     source.onended = handleFinish;
-    this.playbackSource = source;
 
     callbacks?.onPlaybackStart?.();
     source.start(0);
+    if (typeof requestAnimationFrame !== 'undefined') {
+      this.playbackRafId = requestAnimationFrame(pumpAmplitude);
+    }
 
     // Guaranteed auto-reset watchdog based on exact pitch-shifted playback duration
-    const expectedMs = Math.ceil(
-      (buffer.duration / this.playbackRate) * 1000
-    );
+    const expectedMs = Math.ceil((buffer.duration / effectiveRate) * 1000);
     this.playbackTimer = window.setTimeout(
       handleFinish,
-      Math.max(450, expectedMs + 350)
+      Math.max(450, expectedMs + 350 + echoTailMs)
     );
   }
 }

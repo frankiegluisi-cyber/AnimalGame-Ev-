@@ -5,13 +5,19 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { GoogleGenAI } from '@google/genai';
 import {
+  ALLOWED_BRAIN_MODELS,
   buildPetSystemPrompt,
   clampMeter,
   PET_RESPONSE_JSON_SCHEMA,
+  resolveAllowedGeminiVoice,
   sanitizePetName,
   validateStructuredReply,
 } from './src/game/petEngine.ts';
-import type { CareMeters, PetEmotion } from './src/game/petEngine.ts';
+import type {
+  CareMeters,
+  PetEmotion,
+  PetPromptContext,
+} from './src/game/petEngine.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -60,7 +66,17 @@ const SPEECH_MOOD_TO_EMOTION: Record<string, PetEmotion> = {
 };
 
 interface ChatRequestBody {
+  aiBrainTier?: 'lite' | 'flash';
+  includeVoice?: boolean;
+  thinkingLevel?: 'minimal' | 'medium';
+  voice?: string;
+  petId?: string;
   petName?: string;
+  species?: string;
+  room?: string;
+  timeOfDay?: 'day' | 'night';
+  favoriteItem?: string;
+  recentTranscript?: string;
   message?: string;
   lastAction?: string;
   meters?: Partial<CareMeters>;
@@ -77,10 +93,7 @@ function normalizeMeters(raw?: Partial<CareMeters>): CareMeters {
   };
 }
 
-const TTS_MODELS = [
-  'gemini-3.8-flash-lite-tts',
-  'gemini-3.8-flash-tts',
-] as const;
+const TTS_MODELS = ['gemini-3.8-flash-lite-tts'] as const;
 
 type TtsModelId = (typeof TTS_MODELS)[number];
 
@@ -150,19 +163,38 @@ async function startServer() {
   app.use(express.json({ limit: '1mb' }));
 
   app.get('/api/health', (_req: Request, res: Response) => {
-    res.json({ ok: true });
+    res.json({ ok: true, aiConfigured: Boolean(process.env.GEMINI_API_KEY) });
   });
 
   const buildFastReply = async (body: ChatRequestBody) => {
     const petName = sanitizePetName(String(body.petName ?? 'Pip'));
     const meters = normalizeMeters(body.meters);
     const lastAction = String(body.lastAction ?? 'talking').slice(0, 80);
-    const userMessage = String(body.message ?? '').trim().slice(0, 220);
+    const userMessage = String(body.recentTranscript ?? body.message ?? '')
+      .trim()
+      .slice(0, 220);
     const mode = body.mode === 'story' ? 'story' : 'chat';
+    const brainTier = body.aiBrainTier === 'flash' ? 'flash' : 'lite';
+    const model = ALLOWED_BRAIN_MODELS[brainTier];
+    const thinkingLevel =
+      body.thinkingLevel === 'medium' ? 'medium' : 'minimal';
+    const maxOutputTokens = thinkingLevel === 'medium' ? 180 : 110;
+
+    const promptContext: PetPromptContext = {
+      petId: typeof body.petId === 'string' ? body.petId.slice(0, 24) : undefined,
+      species:
+        typeof body.species === 'string' ? body.species.slice(0, 32) : undefined,
+      room: typeof body.room === 'string' ? body.room.slice(0, 24) : undefined,
+      timeOfDay: body.timeOfDay === 'night' ? 'night' : 'day',
+      favoriteFood:
+        typeof body.favoriteItem === 'string'
+          ? body.favoriteItem.slice(0, 48)
+          : undefined,
+    };
 
     const recentHistory = Array.isArray(body.history)
       ? body.history
-          .slice(-2)
+          .slice(-4)
           .map(
             (h) =>
               `${h.role === 'evie' ? 'E' : petName}:${String(h.text ?? '').slice(0, 90)}`
@@ -170,7 +202,12 @@ async function startServer() {
           .join(' | ')
       : '';
 
-    const compactContext = `Meters:H=${meters.hunger},Hap=${meters.happiness},E=${meters.energy},C=${meters.hygiene};Act=${lastAction};Msg=${
+    const roomTag = promptContext.room || 'living';
+    const timeTag = promptContext.timeOfDay || 'day';
+    const favTag = promptContext.favoriteFood
+      ? `;Fav=${promptContext.favoriteFood}`
+      : '';
+    const compactContext = `Room=${roomTag};Time=${timeTag}${favTag};Meters:H=${meters.hunger},Hap=${meters.happiness},E=${meters.energy},C=${meters.hygiene};Act=${lastAction};Msg=${
       userMessage ||
       (mode === 'story'
         ? 'Tell a short silly riddle or tiny 2-sentence story'
@@ -182,8 +219,8 @@ async function startServer() {
       : compactContext;
 
     const interaction = await ai.interactions.create({
-      model: 'gemini-3.5-flash-lite',
-      system_instruction: buildPetSystemPrompt(petName),
+      model,
+      system_instruction: buildPetSystemPrompt(petName, promptContext),
       input: promptText,
       store: false,
       response_format: {
@@ -192,8 +229,8 @@ async function startServer() {
         schema: PET_RESPONSE_JSON_SCHEMA,
       },
       generation_config: {
-        thinking_level: 'minimal',
-        max_output_tokens: 115,
+        thinking_level: thinkingLevel,
+        max_output_tokens: maxOutputTokens,
       },
     });
 
@@ -253,7 +290,8 @@ async function startServer() {
     }
 
     const body = (req.body ?? {}) as ChatRequestBody & { includeVoice?: boolean };
-    const includeVoice = body.includeVoice !== false;
+    const includeVoice = body.includeVoice === true;
+    const voice = resolveAllowedGeminiVoice(body.voice, body.petId);
 
     res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
     res.setHeader('Cache-Control', 'no-cache, no-transform');
@@ -299,7 +337,7 @@ async function startServer() {
                 speech_config: [
                   {
                     language: 'en-US',
-                    voice: 'Puck',
+                    voice,
                   },
                 ],
               },
@@ -372,13 +410,17 @@ async function startServer() {
       SPEECH_MOOD_TO_EMOTION[rawMood] ?? 'happy';
     const style =
       EMOTION_SPEECH_STYLES[normalizedEmotion] ?? EMOTION_SPEECH_STYLES.happy;
+    const voice = resolveAllowedGeminiVoice(
+      req.body?.voice,
+      typeof req.body?.petId === 'string' ? req.body.petId : undefined
+    );
 
     if (!text) {
       res.status(400).json({ error: 'Missing text for speech.' });
       return;
     }
 
-    const cacheKey = `${normalizedEmotion}::${text}`;
+    const cacheKey = `${voice}::${normalizedEmotion}::${text}`;
     const cached = unaryWavCache.get(cacheKey);
     if (cached) {
       res.json(cached);
@@ -415,7 +457,7 @@ async function startServer() {
             speech_config: [
               {
                 language: 'en-US',
-                voice: 'Puck',
+                voice,
               },
             ],
           },

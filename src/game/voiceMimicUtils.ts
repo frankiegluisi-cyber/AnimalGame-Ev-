@@ -241,6 +241,149 @@ export function resolveMimicPlaybackRate(petPlaybackRate?: number): number {
   return Math.max(1.15, Math.min(1.58, petPlaybackRate));
 }
 
+export type EchoFlavorId =
+  | 'playful_chirp'
+  | 'bouncy_squeak'
+  | 'warm_pup_bounce'
+  | 'bubbly_echo'
+  | 'cozy_soft_tone'
+  | 'sparkly_shimmer';
+
+export interface SpeciesEchoPreset {
+  petId: string;
+  flavor: EchoFlavorId;
+  label: string;
+  playbackRate: number;
+  replayHopMultiplier: number;
+  filterType: 'highshelf' | 'lowshelf' | 'peaking';
+  filterFreqHz: number;
+  filterGainDb: number;
+  filterQ: number;
+  echoDelayMs: number;
+  echoFeedback: number;
+  echoWetGain: number;
+  detuneCents: number;
+  shimmerAccent: boolean;
+}
+
+export const SPECIES_ECHO_PRESETS: Record<string, SpeciesEchoPreset> = {
+  pip: {
+    petId: 'pip',
+    flavor: 'playful_chirp',
+    label: 'Playful Chirp',
+    playbackRate: 1.38,
+    replayHopMultiplier: 1.08,
+    filterType: 'highshelf',
+    filterFreqHz: 1850,
+    filterGainDb: 4.0,
+    filterQ: 0.7,
+    echoDelayMs: 0,
+    echoFeedback: 0,
+    echoWetGain: 0,
+    detuneCents: 20,
+    shimmerAccent: false,
+  },
+  mochi: {
+    petId: 'mochi',
+    flavor: 'bouncy_squeak',
+    label: 'Bouncy Squeak',
+    playbackRate: 1.46,
+    replayHopMultiplier: 1.07,
+    filterType: 'peaking',
+    filterFreqHz: 2400,
+    filterGainDb: 5.5,
+    filterQ: 1.2,
+    echoDelayMs: 55,
+    echoFeedback: 0.14,
+    echoWetGain: 0.16,
+    detuneCents: 35,
+    shimmerAccent: false,
+  },
+  biscuit: {
+    petId: 'biscuit',
+    flavor: 'warm_pup_bounce',
+    label: 'Warm Pup Bounce',
+    playbackRate: 1.28,
+    replayHopMultiplier: 1.09,
+    filterType: 'lowshelf',
+    filterFreqHz: 520,
+    filterGainDb: 4.0,
+    filterQ: 0.8,
+    echoDelayMs: 70,
+    echoFeedback: 0.16,
+    echoWetGain: 0.18,
+    detuneCents: -25,
+    shimmerAccent: false,
+  },
+  puddle: {
+    petId: 'puddle',
+    flavor: 'bubbly_echo',
+    label: 'Bubbly Echo',
+    playbackRate: 1.33,
+    replayHopMultiplier: 1.08,
+    filterType: 'peaking',
+    filterFreqHz: 1300,
+    filterGainDb: 5.0,
+    filterQ: 1.6,
+    echoDelayMs: 115,
+    echoFeedback: 0.28,
+    echoWetGain: 0.3,
+    detuneCents: 0,
+    shimmerAccent: false,
+  },
+  clover: {
+    petId: 'clover',
+    flavor: 'cozy_soft_tone',
+    label: 'Cozy Soft Tone',
+    playbackRate: 1.31,
+    replayHopMultiplier: 1.08,
+    filterType: 'highshelf',
+    filterFreqHz: 2200,
+    filterGainDb: -3.5,
+    filterQ: 0.7,
+    echoDelayMs: 0,
+    echoFeedback: 0,
+    echoWetGain: 0,
+    detuneCents: -15,
+    shimmerAccent: false,
+  },
+  luma: {
+    petId: 'luma',
+    flavor: 'sparkly_shimmer',
+    label: 'Sparkly Shimmer',
+    playbackRate: 1.42,
+    replayHopMultiplier: 1.07,
+    filterType: 'highshelf',
+    filterFreqHz: 2600,
+    filterGainDb: 6.0,
+    filterQ: 0.9,
+    echoDelayMs: 135,
+    echoFeedback: 0.3,
+    echoWetGain: 0.32,
+    detuneCents: 30,
+    shimmerAccent: true,
+  },
+};
+
+export function getSpeciesEchoPreset(petId?: string): SpeciesEchoPreset {
+  if (petId && petId in SPECIES_ECHO_PRESETS) {
+    return SPECIES_ECHO_PRESETS[petId];
+  }
+  return SPECIES_ECHO_PRESETS.pip;
+}
+
+export function computeSillyReplayRate(
+  baseRate: number,
+  hopMultiplier = 1.08
+): number {
+  const safeBase = resolveMimicPlaybackRate(baseRate);
+  const safeHop =
+    typeof hopMultiplier === 'number' && Number.isFinite(hopMultiplier)
+      ? Math.max(1.03, Math.min(1.15, hopMultiplier))
+      : 1.08;
+  return Math.max(1.22, Math.min(1.65, Math.round(safeBase * safeHop * 1000) / 1000));
+}
+
 // === SIGNAL ANALYSIS ===
 export function computeRms(samples: Float32Array): number {
   if (samples.length === 0) return 0;
