@@ -37,11 +37,13 @@ export interface LocalVoiceReply {
   suggestedMode?: ActiveMode;
 }
 
-export const NUDGE_FEED_MIN_MS = 45_000;
-export const NUDGE_FEED_MAX_MS = 75_000;
-export const NUDGE_BATH_MIN_MS = 60_000;
-export const NUDGE_BATH_MAX_MS = 95_000;
-export const NUDGE_COOLDOWN_MS = 35_000;
+export const NUDGE_FEED_MIN_MS = 90_000;
+export const NUDGE_FEED_MAX_MS = 135_000;
+export const NUDGE_BATH_MIN_MS = 120_000;
+export const NUDGE_BATH_MAX_MS = 165_000;
+export const NUDGE_COOLDOWN_MS = 90_000;
+export const NUDGE_QUIET_AFTER_SPEECH_MS = 25_000;
+export const NUDGE_AUTO_FADE_MS = 7_000;
 
 const GREETING_REPLIES = [
   'Hiya bestie! My ears are doing a happy wiggle-waggle for you!',
@@ -106,15 +108,15 @@ const TICKLE_COMBO_LINES = [
 ];
 
 const HUNGRY_NUDGE_LINES = [
-  'Uh oh, my tummy went rumble-grumble! Can we get a yummy snack?',
-  'Rumble-tumble! Ooh, a sweet cupcake or chilly ice cream sounds yum-yum!',
-  'Peep-peep, hungry tummy! Wanna drag me a yummy treat?',
+  'Hey, want to grab something to eat?',
+  'Ooh, a sweet cupcake or chilly ice cream sounds yummy!',
+  'Want to drag me a yummy treat when you are ready?',
 ];
 
 const BATH_NUDGE_LINES = [
-  'Whoopsie, I got a tiny bit messy! Wanna make splishy bubbles?',
-  'Poof-poof, dusty paws! Let us have a splishy-splashy bubble bath!',
-  'Hehe, tiny mud smudge! Wanna scrub and pop shiny bubbles with me?',
+  'Hey, want to splash in some bubbles soon?',
+  'Ooh, we could play with shiny bath bubbles!',
+  'Want to scrub and pop some bubbles together?',
 ];
 
 let replyTurnCounter = 0;
@@ -346,16 +348,32 @@ export interface GentleNudgeCheckInput {
   bathIntervalMs: number;
   isIdle: boolean;
   activeNudge: GentleNudgeKind | null;
+  lastSpeechOrReplyAt?: number;
+  isUserSpeaking?: boolean;
+  quietAfterSpeechMs?: number;
+  lastNudgeKind?: GentleNudgeKind | null;
 }
 
 /**
  * Pure check deciding whether a gentle Hungry or Bath nudge should trigger right now.
- * Enforces idle safety and at least a 35s cooldown between any two nudges.
+ * Enforces idle safety, 25s post-speech quiet window, and 90s cooldown between nudges.
  */
 export function evaluateGentleNudge(
   input: GentleNudgeCheckInput
 ): GentleNudgeKind | null {
-  if (!input.isIdle || input.activeNudge !== null) return null;
+  if (!input.isIdle || input.activeNudge !== null || input.isUserSpeaking) {
+    return null;
+  }
+
+  const quietMs = input.quietAfterSpeechMs ?? NUDGE_QUIET_AFTER_SPEECH_MS;
+  if (
+    typeof input.lastSpeechOrReplyAt === 'number' &&
+    input.lastSpeechOrReplyAt > 0 &&
+    input.now - input.lastSpeechOrReplyAt < quietMs
+  ) {
+    return null;
+  }
+
   if (input.lastNudgeAt > 0 && input.now - input.lastNudgeAt < NUDGE_COOLDOWN_MS) {
     return null;
   }
@@ -366,6 +384,8 @@ export function evaluateGentleNudge(
   const bathDue = bathElapsed >= input.bathIntervalMs;
 
   if (hungryDue && bathDue) {
+    if (input.lastNudgeKind === 'hungry') return 'bath';
+    if (input.lastNudgeKind === 'bath') return 'hungry';
     return fedElapsed - input.feedIntervalMs >= bathElapsed - input.bathIntervalMs
       ? 'hungry'
       : 'bath';
@@ -533,8 +553,8 @@ export function computeExpressiveProsody(
   }
 
   return {
-    pitch: round3(clamp(base.pitch + pitchOffset, 0.85, 1.55)),
-    rate: round3(clamp(base.rate + rateOffset, 0.8, 1.18)),
+    pitch: round3(clamp(base.pitch + pitchOffset, 0.94, 1.32)),
+    rate: round3(clamp(base.rate + rateOffset, 0.86, 1.08)),
   };
 }
 

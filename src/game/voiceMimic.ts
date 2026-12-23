@@ -106,6 +106,7 @@ export class VoiceMimicEngine {
   private silentGainNode: GainNode | null = null;
   private playbackSource: AudioBufferSourceNode | null = null;
   private playbackNodes: AudioNode[] = [];
+  private playbackCompressor: DynamicsCompressorNode | null = null;
   private playbackAnalyser: AnalyserNode | null = null;
   private playbackRafId: number | null = null;
   private playbackTimer: number | null = null;
@@ -306,6 +307,14 @@ export class VoiceMimicEngine {
         }
       }
       this.playbackNodes = [];
+    }
+    if (this.playbackCompressor) {
+      try {
+        this.playbackCompressor.disconnect();
+      } catch {
+        // Ignore disconnect error
+      }
+      this.playbackCompressor = null;
     }
     if (this.playbackAnalyser) {
       try {
@@ -706,7 +715,20 @@ export class VoiceMimicEngine {
       }
     }
 
-    masterOut.connect(analyser);
+    let postMaster: AudioNode = masterOut;
+    if (typeof ctx.createDynamicsCompressor === 'function') {
+      const compressor = ctx.createDynamicsCompressor();
+      compressor.threshold.value = -14;
+      compressor.knee.value = 18;
+      compressor.ratio.value = 4;
+      compressor.attack.value = 0.005;
+      compressor.release.value = 0.12;
+      masterOut.connect(compressor);
+      postMaster = compressor;
+      this.playbackCompressor = compressor;
+    }
+
+    postMaster.connect(analyser);
     analyser.connect(ctx.destination);
 
     this.playbackNodes = createdNodes;

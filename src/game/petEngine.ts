@@ -210,7 +210,7 @@ export const PET_VOICE_PROFILES: Record<PetId, PetVoiceProfile> = {
     petId: 'pip',
     pitchOffset: 0.0,
     rateOffset: 0.0,
-    mimicPlaybackRate: 1.38,
+    mimicPlaybackRate: 1.34,
     geminiVoiceName: 'Puck',
     echoFlavor: 'playful_chirp',
   },
@@ -218,7 +218,7 @@ export const PET_VOICE_PROFILES: Record<PetId, PetVoiceProfile> = {
     petId: 'mochi',
     pitchOffset: 0.1,
     rateOffset: 0.03,
-    mimicPlaybackRate: 1.46,
+    mimicPlaybackRate: 1.38,
     geminiVoiceName: 'Leda',
     echoFlavor: 'bouncy_squeak',
   },
@@ -226,7 +226,7 @@ export const PET_VOICE_PROFILES: Record<PetId, PetVoiceProfile> = {
     petId: 'biscuit',
     pitchOffset: -0.08,
     rateOffset: -0.02,
-    mimicPlaybackRate: 1.28,
+    mimicPlaybackRate: 1.24,
     geminiVoiceName: 'Fenrir',
     echoFlavor: 'warm_pup_bounce',
   },
@@ -234,7 +234,7 @@ export const PET_VOICE_PROFILES: Record<PetId, PetVoiceProfile> = {
     petId: 'puddle',
     pitchOffset: -0.03,
     rateOffset: 0.05,
-    mimicPlaybackRate: 1.33,
+    mimicPlaybackRate: 1.3,
     geminiVoiceName: 'Aoede',
     echoFlavor: 'bubbly_echo',
   },
@@ -242,15 +242,15 @@ export const PET_VOICE_PROFILES: Record<PetId, PetVoiceProfile> = {
     petId: 'clover',
     pitchOffset: -0.05,
     rateOffset: -0.05,
-    mimicPlaybackRate: 1.31,
-    geminiVoiceName: 'Charon',
+    mimicPlaybackRate: 1.26,
+    geminiVoiceName: 'Aoede',
     echoFlavor: 'cozy_soft_tone',
   },
   luma: {
     petId: 'luma',
     pitchOffset: 0.06,
     rateOffset: -0.04,
-    mimicPlaybackRate: 1.42,
+    mimicPlaybackRate: 1.36,
     geminiVoiceName: 'Zephyr',
     echoFlavor: 'sparkly_shimmer',
   },
@@ -1302,6 +1302,7 @@ VOICE & PERSONALITY
 - Speak warmly, playfully, and naturally like a friendly cartoon pet talking directly to Evie.
 - Keep every reply extra short and punchy: 1 to 2 sentences max (under 30 words) so voice replies sound instant, snappy, and lively.
 - Use cheerful, simple, kid-friendly language. Lightly mirror Evie's excitement, jokes, or mood.
+- Pay close attention to recent conversation history ("Prev:...") so short 1-word toddler answers (like a color, food, animal, or "yes") connect naturally to what you just asked or talked about.
 - Avoid markdown, emojis, stage directions, or asterisks inside "replyText" (put feelings and actions in "emotion" and "animationCue" instead).
 
 UI & INTERACTION AWARENESS

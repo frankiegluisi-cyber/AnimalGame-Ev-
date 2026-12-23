@@ -148,7 +148,7 @@ test('resolveMimicPlaybackRate clamps extremes, falls back on invalid values, an
   assert.equal(resolveMimicPlaybackRate(Number.NaN), 1.38);
   assert.equal(resolveMimicPlaybackRate(Number.POSITIVE_INFINITY), 1.38);
 
-  for (const rate of [1.28, 1.33, 1.38, 1.42, 1.46]) {
+  for (const rate of [1.24, 1.26, 1.3, 1.34, 1.36, 1.38]) {
     assert.equal(resolveMimicPlaybackRate(rate), rate);
   }
 });
@@ -170,6 +170,15 @@ test('SPECIES_ECHO_PRESETS defines distinct flavors for all 6 pets and computeSi
   assert.equal(flavors.size, 6);
   assert.equal(getSpeciesEchoPreset('unknown_pet').petId, 'pip');
   assert.equal(SPECIES_ECHO_PRESETS.luma.shimmerAccent, true);
+  assert.equal(SPECIES_ECHO_PRESETS.mochi.playbackRate, 1.38);
+  assert.equal(SPECIES_ECHO_PRESETS.mochi.filterGainDb, 3.0);
+  assert.equal(SPECIES_ECHO_PRESETS.mochi.detuneCents, 20);
+  assert.equal(SPECIES_ECHO_PRESETS.luma.playbackRate, 1.36);
+  assert.equal(SPECIES_ECHO_PRESETS.luma.echoWetGain, 0.24);
+  assert.equal(SPECIES_ECHO_PRESETS.biscuit.playbackRate, 1.24);
+  assert.equal(SPECIES_ECHO_PRESETS.biscuit.filterFreqHz, 460);
+  assert.equal(SPECIES_ECHO_PRESETS.clover.playbackRate, 1.26);
+  assert.equal(SPECIES_ECHO_PRESETS.clover.filterGainDb, -2.0);
   assert.equal(VOICE_MIMIC_CONFIG.highPassHz, 150);
   assert.equal(VOICE_MIMIC_CONFIG.lowPassHz, 4000);
   assert.equal(VOICE_MIMIC_CONFIG.silenceHoldMs, 480);

@@ -1,6 +1,6 @@
 import 'dotenv/config';
 import express from 'express';
-import type { Request, Response } from 'express';
+import type { NextFunction, Request, Response } from 'express';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { GoogleGenAI } from '@google/genai';
@@ -43,12 +43,41 @@ const audioAi = new GoogleGenAI({
 });
 
 const EMOTION_SPEECH_STYLES: Record<PetEmotion, string> = {
-  happy: 'Warm, cheerful, lively cartoon pet friend talking playfully to a kid',
-  excited: 'Bright, super enthusiastic, bouncy joyful cartoon pet companion',
-  sleepy: 'Gentle, cozy, softly yawning sleepy little cartoon pet',
-  silly: 'Playful, giggly, whimsical cartoon pet telling a fun joke',
-  hungry: 'Cute, eager, playful little cartoon pet hoping for a yummy snack',
+  happy:
+    'Warm, friendly, gentle cartoon pet talking naturally at a clear, relaxed pace for a young child',
+  excited:
+    'Bright, cheerful, bouncy cartoon pet with joyful energy and clear, easy-to-follow pacing',
+  sleepy:
+    'Soft, cozy, soothing cartoon pet speaking slowly and gently like bedtime',
+  silly:
+    'Playful, giggly, expressive cartoon pet with warm comedic timing and clear diction',
+  hungry:
+    'Sweet, eager, playful little cartoon pet gently asking for a yummy snack',
 };
+
+const SPECIES_TTS_TONE_HINTS: Record<string, string> = {
+  pip: 'curious fox-kit tone',
+  mochi: 'sweet, airy bunny tone',
+  biscuit: 'warm, friendly puppy tone',
+  puddle: 'bubbly, cheerful otter tone',
+  clover: 'calm, snuggly panda tone',
+  luma: 'gentle, sparkly unicorn tone',
+};
+
+function buildTtsSpeechStyle(
+  emotion: PetEmotion,
+  petId?: string,
+  species?: string
+): string {
+  const base = EMOTION_SPEECH_STYLES[emotion] ?? EMOTION_SPEECH_STYLES.happy;
+  const idHint = petId ? SPECIES_TTS_TONE_HINTS[petId] : undefined;
+  const speciesHint =
+    idHint ??
+    (species && species.trim()
+      ? `${species.trim().slice(0, 32)} pet tone`
+      : '');
+  return speciesHint ? `${base}; ${speciesHint}` : base;
+}
 
 const SPEECH_MOOD_TO_EMOTION: Record<string, PetEmotion> = {
   happy: 'happy',
@@ -162,6 +191,32 @@ async function startServer() {
   const app = express();
   app.use(express.json({ limit: '1mb' }));
 
+  const allowedOrigins = new Set<string>([
+    'http://localhost:5173',
+    'http://localhost:8080',
+  ]);
+  if (process.env.ALLOWED_ORIGIN) {
+    for (const entry of process.env.ALLOWED_ORIGIN.split(',')) {
+      const normalized = entry.trim().replace(/\/+$/, '');
+      if (normalized) allowedOrigins.add(normalized);
+    }
+  }
+
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    const origin = req.headers.origin;
+    if (origin && allowedOrigins.has(origin.replace(/\/+$/, ''))) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Vary', 'Origin');
+      res.setHeader('Access-Control-Allow-Methods', 'GET,POST,OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+    }
+    if (req.method === 'OPTIONS') {
+      res.sendStatus(204);
+      return;
+    }
+    next();
+  });
+
   app.get('/api/health', (_req: Request, res: Response) => {
     res.json({ ok: true, aiConfigured: Boolean(process.env.GEMINI_API_KEY) });
   });
@@ -178,7 +233,7 @@ async function startServer() {
     const model = ALLOWED_BRAIN_MODELS[brainTier];
     const thinkingLevel =
       body.thinkingLevel === 'medium' ? 'medium' : 'minimal';
-    const maxOutputTokens = thinkingLevel === 'medium' ? 180 : 110;
+    const maxOutputTokens = thinkingLevel === 'medium' ? 220 : 140;
 
     const promptContext: PetPromptContext = {
       petId: typeof body.petId === 'string' ? body.petId.slice(0, 24) : undefined,
@@ -194,10 +249,10 @@ async function startServer() {
 
     const recentHistory = Array.isArray(body.history)
       ? body.history
-          .slice(-4)
+          .slice(-6)
           .map(
             (h) =>
-              `${h.role === 'evie' ? 'E' : petName}:${String(h.text ?? '').slice(0, 90)}`
+              `${h.role === 'evie' ? 'E' : petName}:${String(h.text ?? '').slice(0, 140)}`
           )
           .join(' | ')
       : '';
@@ -309,9 +364,11 @@ async function startServer() {
       sendEvent('reply', validated);
 
       if (includeVoice && validated.replyText) {
-        const style =
-          EMOTION_SPEECH_STYLES[validated.emotion] ??
-          EMOTION_SPEECH_STYLES.happy;
+        const style = buildTtsSpeechStyle(
+          validated.emotion,
+          typeof body.petId === 'string' ? body.petId : undefined,
+          typeof body.species === 'string' ? body.species : undefined
+        );
         const candidates = getAvailableTtsModels();
         let streamedAnyAudio = false;
 
@@ -408,19 +465,21 @@ async function startServer() {
     const rawMood = String(req.body?.emotion ?? 'happy').toLowerCase().trim();
     const normalizedEmotion: PetEmotion =
       SPEECH_MOOD_TO_EMOTION[rawMood] ?? 'happy';
-    const style =
-      EMOTION_SPEECH_STYLES[normalizedEmotion] ?? EMOTION_SPEECH_STYLES.happy;
-    const voice = resolveAllowedGeminiVoice(
-      req.body?.voice,
-      typeof req.body?.petId === 'string' ? req.body.petId : undefined
+    const petId =
+      typeof req.body?.petId === 'string' ? req.body.petId.slice(0, 24) : undefined;
+    const style = buildTtsSpeechStyle(
+      normalizedEmotion,
+      petId,
+      typeof req.body?.species === 'string' ? req.body.species : undefined
     );
+    const voice = resolveAllowedGeminiVoice(req.body?.voice, petId);
 
     if (!text) {
       res.status(400).json({ error: 'Missing text for speech.' });
       return;
     }
 
-    const cacheKey = `${voice}::${normalizedEmotion}::${text}`;
+    const cacheKey = `${voice}::${petId ?? 'default'}::${normalizedEmotion}::${text}`;
     const cached = unaryWavCache.get(cacheKey);
     if (cached) {
       res.json(cached);

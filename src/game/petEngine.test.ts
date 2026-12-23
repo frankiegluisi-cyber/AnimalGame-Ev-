@@ -522,6 +522,8 @@ test('migratePetSaveState preserves and validates Smart AI tier, voice mode, dai
 });
 
 test('resolveAllowedGeminiVoice validates all 6 voices and falls back safely to pet default or Puck', () => {
+  assert.equal(getPetVoiceProfile('clover').geminiVoiceName, 'Aoede');
+  assert.equal(resolveAllowedGeminiVoice(undefined, 'clover'), 'Aoede');
   assert.equal(resolveAllowedGeminiVoice('Leda', 'pip'), 'Leda');
   assert.equal(resolveAllowedGeminiVoice('Charon', 'clover'), 'Charon');
   assert.equal(resolveAllowedGeminiVoice('Zephyr', 'luma'), 'Zephyr');

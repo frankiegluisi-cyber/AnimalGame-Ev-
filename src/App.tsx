@@ -38,13 +38,14 @@ import {
   getGentleNudgeLine,
   getTickleComboLine,
   getTickleReaction,
+  NUDGE_AUTO_FADE_MS,
   NUDGE_BATH_MAX_MS,
   NUDGE_BATH_MIN_MS,
   NUDGE_FEED_MAX_MS,
   NUDGE_FEED_MIN_MS,
+  NUDGE_QUIET_AFTER_SPEECH_MS,
   pickRandomNudgeIntervalMs,
   selectBestWarmEnglishVoice,
-  splitSpeechIntoPhrases,
   type ActiveMode,
   type CompanionCue,
   type DancePadId,
@@ -59,6 +60,8 @@ import {
   buildCompactSmartAiPayload,
   executeSmartAiJsonWithFallback,
   incrementDailyAiUsage,
+  MAX_SMART_AI_HISTORY_CHARS,
+  MAX_SMART_AI_HISTORY_TURNS,
   resetDailyAiUsage,
   resolveDailyAiUsage,
   shouldInvokeSmartAi,
@@ -116,7 +119,8 @@ import {
 type GameShellState = 'title' | 'playing' | 'paused';
 
 const SAVE_STORAGE_KEY = PET_SAVE_STORAGE_KEY;
-const SILENCE_DEBOUNCE_MS = 950;
+const SILENCE_DEBOUNCE_MS = 1300;
+const RECENT_CONVERSATION_WINDOW_MS = 20_000;
 const SPEECH_POST_CANCEL_DELAY_MS = 20;
 const RESUME_LISTENING_COOLDOWN_MS = 200;
 const MAX_SPEECH_TRANSIENT_RETRIES = 3;
@@ -358,8 +362,11 @@ export default function App() {
   const lastEchoUiLevelAtRef = useRef(0);
   const parrotMicFallbackTimerRef = useRef<number | null>(null);
   const smartGateRunningRef = useRef(false);
+  const smartGateDisabledRef = useRef(false);
   const speechGateActiveRef = useRef(false);
   const speechGateLastActiveAtRef = useRef(0);
+  const lastPetReplyAtRef = useRef(0);
+  const lastUserSpeechAtRef = useRef(0);
   const parrotEchoActiveRef = useRef(false);
   const parrotEchoRestartTimerRef = useRef<number | null>(null);
 
@@ -386,6 +393,8 @@ export default function App() {
   const lastFedAtRef = useRef<number>(Date.now());
   const lastBathedAtRef = useRef<number>(Date.now());
   const lastNudgeAtRef = useRef<number>(0);
+  const lastNudgeKindRef = useRef<GentleNudgeKind | null>(null);
+  const nudgeFadeTimerRef = useRef<number | null>(null);
   const feedNudgeIntervalRef = useRef<number>(
     pickRandomNudgeIntervalMs(NUDGE_FEED_MIN_MS, NUDGE_FEED_MAX_MS)
   );
@@ -670,6 +679,7 @@ export default function App() {
       pcmStreamPlayer.stop();
 
       const turnToken = ++speechTurnTokenRef.current;
+      lastPetReplyAtRef.current = Date.now();
       setSpeechText(cleaned);
 
       if (
@@ -705,6 +715,7 @@ export default function App() {
           window.clearTimeout(speechWatchdogRef.current);
           speechWatchdogRef.current = null;
         }
+        lastPetReplyAtRef.current = Date.now();
         isPipSpeakingRef.current = false;
         setIsSpeaking(false);
 
@@ -746,66 +757,40 @@ export default function App() {
               ? cachedVoicesRef.current
               : window.speechSynthesis.getVoices();
           const bestVoice = selectBestWarmEnglishVoice(availableVoices);
-          const phrases = splitSpeechIntoPhrases(cleaned);
-
-          if (phrases.length === 0) {
-            finishSpeaking();
-            return;
-          }
 
           speechWatchdogRef.current = window.setTimeout(
             finishSpeaking,
-            estimateSpeechWatchdogMs(cleaned) + (phrases.length - 1) * 450
+            estimateSpeechWatchdogMs(cleaned)
           );
 
-          const speakPhraseAt = (index: number) => {
-            if (
-              finished ||
-              turnToken !== speechTurnTokenRef.current ||
-              mutedRef.current ||
-              gameStateRef.current !== 'playing'
-            ) {
-              finishSpeaking();
-              return;
+          const utterance = new SpeechSynthesisUtterance(cleaned);
+          if (bestVoice) {
+            try {
+              utterance.voice = bestVoice;
+            } catch {
+              // Fall back to default voice if browser handle became stale
             }
+            utterance.lang = bestVoice.lang || 'en-US';
+          } else {
+            utterance.lang = 'en-US';
+          }
 
-            const utterance = new SpeechSynthesisUtterance(phrases[index]);
-            if (bestVoice) {
-              try {
-                utterance.voice = bestVoice;
-              } catch {
-                // Fall back to default voice if browser handle became stale
-              }
-              utterance.lang = bestVoice.lang || 'en-US';
-            } else {
-              utterance.lang = 'en-US';
-            }
+          // Dynamic per-pet emotion-based prosody with gentler clamps
+          const voiceProfile = getPetVoiceProfile(
+            saveStateRef.current.activePetId
+          );
+          const prosody = computeExpressiveProsody(
+            nextEmotion,
+            Math.random,
+            voiceProfile
+          );
+          utterance.pitch = prosody.pitch;
+          utterance.rate = prosody.rate;
 
-            // Dynamic per-pet emotion-based prosody with subtle +/- 0.03 micro-variation
-            const voiceProfile = getPetVoiceProfile(
-              saveStateRef.current.activePetId
-            );
-            const prosody = computeExpressiveProsody(
-              nextEmotion,
-              Math.random,
-              voiceProfile
-            );
-            utterance.pitch = prosody.pitch;
-            utterance.rate = prosody.rate;
+          utterance.onend = finishSpeaking;
+          utterance.onerror = finishSpeaking;
 
-            utterance.onend = () => {
-              if (index + 1 < phrases.length) {
-                speakPhraseAt(index + 1);
-              } else {
-                finishSpeaking();
-              }
-            };
-            utterance.onerror = finishSpeaking;
-
-            window.speechSynthesis.speak(utterance);
-          };
-
-          speakPhraseAt(0);
+          window.speechSynthesis.speak(utterance);
         } catch {
           finishSpeaking();
         }
@@ -906,6 +891,7 @@ export default function App() {
 
   const startSmartGateIfEligible = useCallback(() => {
     if (
+      smartGateDisabledRef.current ||
       smartGateRunningRef.current ||
       parrotEchoActiveRef.current ||
       isPipSpeakingRef.current ||
@@ -937,6 +923,7 @@ export default function App() {
             speechGateActiveRef.current = false;
           },
           onError: () => {
+            smartGateDisabledRef.current = true;
             smartGateRunningRef.current = false;
             speechGateActiveRef.current = false;
           },
@@ -945,8 +932,17 @@ export default function App() {
       )
       .then((started) => {
         if (!started) {
+          if (smartGateRunningRef.current) {
+            smartGateDisabledRef.current = true;
+          }
           smartGateRunningRef.current = false;
+          speechGateActiveRef.current = false;
         }
+      })
+      .catch(() => {
+        smartGateDisabledRef.current = true;
+        smartGateRunningRef.current = false;
+        speechGateActiveRef.current = false;
       });
   }, []);
 
@@ -979,6 +975,21 @@ export default function App() {
 
       const runLocalFallback = () => {
         const fb = params.localFallback();
+        if (params.event.kind === 'speech') {
+          const userLine = params.event.transcript?.trim();
+          const nextHist = [...smartAiHistoryRef.current];
+          if (userLine) {
+            nextHist.push({
+              role: 'evie',
+              text: userLine.slice(0, MAX_SMART_AI_HISTORY_CHARS),
+            });
+          }
+          nextHist.push({
+            role: 'pet',
+            text: fb.text.slice(0, MAX_SMART_AI_HISTORY_CHARS),
+          });
+          smartAiHistoryRef.current = nextHist.slice(-MAX_SMART_AI_HISTORY_TURNS);
+        }
         if (fb.cue) triggerCue(fb.cue, fb.emotion);
         speakPipLine(fb.text, fb.emotion);
       };
@@ -1029,10 +1040,17 @@ export default function App() {
         const userLine = params.event.transcript?.trim();
         const nextHist = [...smartAiHistoryRef.current];
         if (userLine) {
-          nextHist.push({ role: 'evie', text: userLine.slice(0, 90) });
+          nextHist.push({
+            role: 'evie',
+            text: userLine.slice(0, MAX_SMART_AI_HISTORY_CHARS),
+          });
         }
-        nextHist.push({ role: 'pet', text: reply.replyText.slice(0, 90) });
-        smartAiHistoryRef.current = nextHist.slice(-4);
+        nextHist.push({
+          role: 'pet',
+          text: reply.replyText.slice(0, MAX_SMART_AI_HISTORY_CHARS),
+        });
+        smartAiHistoryRef.current = nextHist.slice(-MAX_SMART_AI_HISTORY_TURNS);
+        lastPetReplyAtRef.current = Date.now();
 
         triggerCue(reply.animationCue as CompanionCue, reply.emotion);
         setSpeechText(reply.replyText);
@@ -1129,6 +1147,7 @@ export default function App() {
                   setVoiceStatus('talking');
                 },
                 onEnd: () => {
+                  lastPetReplyAtRef.current = Date.now();
                   isPipSpeakingRef.current = false;
                   setIsSpeaking(false);
                   if (
@@ -1212,14 +1231,22 @@ export default function App() {
       const cleaned = spokenText.trim();
       if (!cleaned || isPipSpeakingRef.current) return;
 
+      // Snapshot smart_gate state BEFORE stopping it so confirmed speech isn't misclassified
+      const wasGateRunning = smartGateRunningRef.current;
+      const wasGateActive = speechGateActiveRef.current;
+      const lastGateAt = speechGateLastActiveAtRef.current;
+
       // Immediately stop listening before generating and speaking reply
       pauseListeningImmediately();
       stopSmartGate();
 
+      const now = Date.now();
+      lastUserSpeechAtRef.current = now;
       const speechGateConfirmed =
-        !smartGateRunningRef.current ||
-        speechGateActiveRef.current ||
-        Date.now() - speechGateLastActiveAtRef.current <= 2500;
+        !wasGateRunning || wasGateActive || now - lastGateAt <= 3000;
+      const hasRecentConversation =
+        lastPetReplyAtRef.current > 0 &&
+        now - lastPetReplyAtRef.current <= RECENT_CONVERSATION_WINDOW_MS;
 
       const localFallback = () =>
         generateLocalReply(
@@ -1244,6 +1271,7 @@ export default function App() {
           kind: 'speech',
           transcript: cleaned,
           speechGateConfirmed,
+          hasRecentConversation,
         },
         lastAction: 'talking',
         localFallback,
@@ -1313,12 +1341,13 @@ export default function App() {
         }
         if (!finalChunk && !interimChunk) return;
 
+        lastUserSpeechAtRef.current = Date.now();
         // Reset capped retry counter on any valid speech result
         transientSpeechRetriesRef.current = 0;
         lastSpeechErrorRef.current = null;
         speechPausedForRetriesRef.current = false;
 
-        // Append consecutive finalized segments with a single space during the 950ms debounce
+        // Append consecutive finalized segments with a single space during the 1300ms debounce
         if (finalChunk) {
           pendingTranscriptRef.current = pendingTranscriptRef.current
             ? `${pendingTranscriptRef.current} ${finalChunk}`
@@ -1860,6 +1889,14 @@ export default function App() {
     setActivePlayedToy(null);
   }, []);
 
+  const clearActiveNudge = useCallback(() => {
+    if (nudgeFadeTimerRef.current !== null) {
+      window.clearTimeout(nudgeFadeTimerRef.current);
+      nudgeFadeTimerRef.current = null;
+    }
+    setActiveNudge(null);
+  }, []);
+
   // Clean up on unmount
   useEffect(() => {
     return () => {
@@ -1869,13 +1906,16 @@ export default function App() {
       if (starGlowTimerRef.current !== null) {
         window.clearTimeout(starGlowTimerRef.current);
       }
+      if (nudgeFadeTimerRef.current !== null) {
+        window.clearTimeout(nudgeFadeTimerRef.current);
+      }
       clearEatingSequence();
       clearPlayedToy();
       stopAllVoiceAndAudio();
     };
   }, [clearEatingSequence, clearPlayedToy, stopAllVoiceAndAudio]);
 
-  // === STEP 3: RANDOMIZED GENTLE ENGAGEMENT NUDGES (HUNGRY / BATH WHEN IDLE) ===
+  // === STEP 3: NON-NAGGY SINGLE-SUGGESTION CARE PROMPTS (25s POST-SPEECH QUIET + 7s AUTO-FADE) ===
   useEffect(() => {
     if (gameState !== 'playing') return;
 
@@ -1892,6 +1932,19 @@ export default function App() {
         !hatchingPetRef.current &&
         !showParentControlsRef.current;
 
+      const isUserSpeaking =
+        speechGateActiveRef.current ||
+        Boolean(
+          pendingTranscriptRef.current ||
+            pendingInterimRef.current ||
+            silenceTimerRef.current !== null
+        );
+      const lastSpeechOrReplyAt = Math.max(
+        lastUserSpeechAtRef.current,
+        lastPetReplyAtRef.current,
+        lastSpeechAiAtRef.current
+      );
+
       const nextNudge = evaluateGentleNudge({
         now,
         lastFedAt: lastFedAtRef.current,
@@ -1901,12 +1954,24 @@ export default function App() {
         bathIntervalMs: bathNudgeIntervalRef.current,
         isIdle,
         activeNudge: activeNudgeRef.current,
+        lastSpeechOrReplyAt,
+        isUserSpeaking,
+        quietAfterSpeechMs: NUDGE_QUIET_AFTER_SPEECH_MS,
+        lastNudgeKind: lastNudgeKindRef.current,
       });
 
       if (!nextNudge) return;
 
       lastNudgeAtRef.current = now;
+      lastNudgeKindRef.current = nextNudge;
       setActiveNudge(nextNudge);
+      if (nudgeFadeTimerRef.current !== null) {
+        window.clearTimeout(nudgeFadeTimerRef.current);
+      }
+      nudgeFadeTimerRef.current = window.setTimeout(() => {
+        nudgeFadeTimerRef.current = null;
+        setActiveNudge(null);
+      }, NUDGE_AUTO_FADE_MS);
 
       if (nextNudge === 'hungry') {
         feedNudgeIntervalRef.current = pickRandomNudgeIntervalMs(
@@ -1935,6 +2000,7 @@ export default function App() {
     soundFx.unlock();
     soundFx.playCelebrate();
     voiceUnavailableRef.current = !getSpeechRecognitionCtor();
+    smartGateDisabledRef.current = false;
     transientSpeechRetriesRef.current = 0;
     lastSpeechErrorRef.current = null;
     speechPausedForRetriesRef.current = false;
@@ -1942,7 +2008,11 @@ export default function App() {
     lastFedAtRef.current = now;
     lastBathedAtRef.current = now;
     lastNudgeAtRef.current = 0;
-    setActiveNudge(null);
+    lastNudgeKindRef.current = null;
+    lastPetReplyAtRef.current = 0;
+    lastUserSpeechAtRef.current = 0;
+    smartAiHistoryRef.current = [];
+    clearActiveNudge();
     setGameState('playing');
     triggerCue('jump_happy', 'excited');
     setSpeechText(
@@ -2061,9 +2131,9 @@ export default function App() {
 
       // Clear active gentle nudge immediately once toddler starts that activity
       if (mode === 'feed' && activeNudgeRef.current === 'hungry') {
-        setActiveNudge(null);
+        clearActiveNudge();
       } else if (mode === 'bath' && activeNudgeRef.current === 'bath') {
-        setActiveNudge(null);
+        clearActiveNudge();
       }
 
       if (mode === 'bath') {
@@ -2148,8 +2218,11 @@ export default function App() {
 
       const now = Date.now();
       lastFedAtRef.current = now;
+      if (lastNudgeKindRef.current === 'hungry') {
+        lastNudgeKindRef.current = null;
+      }
       if (activeNudgeRef.current === 'hungry') {
-        setActiveNudge(null);
+        clearActiveNudge();
       }
 
       const isIceCream = snack.id === 'rainbow_ice_cream';
@@ -2264,7 +2337,7 @@ export default function App() {
       dismissGuide();
       lastBathedAtRef.current = Date.now();
       if (activeNudgeRef.current === 'bath') {
-        setActiveNudge(null);
+        clearActiveNudge();
       }
 
       const now = performance.now();
@@ -2345,7 +2418,7 @@ export default function App() {
     dismissGuide();
     lastBathedAtRef.current = Date.now();
     if (activeNudgeRef.current === 'bath') {
-      setActiveNudge(null);
+      clearActiveNudge();
     }
     setWaterOn((prev) => {
       const next = !prev;
@@ -2359,7 +2432,7 @@ export default function App() {
       }
       return next;
     });
-  }, [dismissGuide, triggerCue]);
+  }, [clearActiveNudge, dismissGuide, triggerCue]);
 
   // Rinse foam puffs continuously while Water is ON, then trigger clean celebration!
   useEffect(() => {
@@ -2387,6 +2460,10 @@ export default function App() {
       if (uncleanedCount === 0 && !bathCelebratedRef.current) {
         bathCelebratedRef.current = true;
         lastBathedAtRef.current = Date.now();
+        if (lastNudgeKindRef.current === 'bath') {
+          lastNudgeKindRef.current = null;
+        }
+        clearActiveNudge();
         celebrationUntilRef.current = Date.now() + 2600;
         setWaterOn(false);
         soundFx.stopWaterLoop();
@@ -2409,7 +2486,7 @@ export default function App() {
     }, 280);
 
     return () => window.clearInterval(timer);
-  }, [activeMode, waterOn, triggerCue, awardCoins, speakPipLine]);
+  }, [activeMode, waterOn, clearActiveNudge, triggerCue, awardCoins, speakPipLine]);
 
   const handleWandBubbleTrail = useCallback((clientX: number, clientY: number) => {
     const now = performance.now();
@@ -2420,7 +2497,7 @@ export default function App() {
 
     lastBathedAtRef.current = Date.now();
     if (activeNudgeRef.current === 'bath') {
-      setActiveNudge(null);
+      clearActiveNudge();
     }
 
     const id = wandBubbleIdRef.current++;
@@ -3107,11 +3184,16 @@ export default function App() {
     setWandBubbles([]);
     const fresh = createInitialSaveState();
     const now = Date.now();
+    smartGateDisabledRef.current = false;
     lastFedAtRef.current = now;
     lastBathedAtRef.current = now;
     lastNudgeAtRef.current = 0;
+    lastNudgeKindRef.current = null;
+    lastPetReplyAtRef.current = 0;
+    lastUserSpeechAtRef.current = 0;
+    smartAiHistoryRef.current = [];
     shownGuidesRef.current.clear();
-    setActiveNudge(null);
+    clearActiveNudge();
     setSaveState(fresh);
     setBedtimeMode(false);
     bedtimeModeRef.current = false;

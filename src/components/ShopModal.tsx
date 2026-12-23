@@ -386,10 +386,16 @@ export const ShopModal: React.FC<ShopModalProps> = ({
           </button>
         </div>
 
-        {/* TAB 1: PETS (Pip + Mystery Eggs + Legendary Golden Unicorn) */}
+        {/* TAB 1: PETS (Legendary Golden Unicorn in slot #1 + Pip + Mystery Eggs) */}
         {activeTab === 'pets' && (
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 sm:gap-3">
-            {MYSTERY_PET_CATALOG.map((pet) => {
+            {[...MYSTERY_PET_CATALOG]
+              .sort((a, b) => {
+                if (a.tier === 'legendary' && b.tier !== 'legendary') return -1;
+                if (a.tier !== 'legendary' && b.tier === 'legendary') return 1;
+                return 0;
+              })
+              .map((pet) => {
               const isUnlocked =
                 pet.id === 'pip' || unlockedPetIds.includes(pet.id);
               const isActive = activePetId === pet.id;

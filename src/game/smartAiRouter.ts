@@ -19,7 +19,8 @@ import {
 export const SMART_AI_TIMEOUT_MS = 3500;
 export const SMART_AI_SPEECH_COOLDOWN_MS = 1500;
 export const SMART_AI_TACTILE_COOLDOWN_MS = 4000;
-export const MAX_SMART_AI_HISTORY_TURNS = 4;
+export const MAX_SMART_AI_HISTORY_TURNS = 6;
+export const MAX_SMART_AI_HISTORY_CHARS = 140;
 
 export type SmartAiEventKind =
   | 'speech'
@@ -35,6 +36,7 @@ export interface SmartAiEvent {
   transcript?: string;
   actionLabel?: string;
   speechGateConfirmed?: boolean;
+  hasRecentConversation?: boolean;
   isRepeat?: boolean;
 }
 
@@ -218,7 +220,7 @@ export function shouldInvokeSmartAi(
     ) {
       return deny('cooldown');
     }
-    if (isRoutineSingleWordSpeech(transcript)) {
+    if (!event.hasRecentConversation && isRoutineSingleWordSpeech(transcript)) {
       return deny('routine_local');
     }
     thinkingLevel = isOpenEndedSpeechPrompt(transcript)
@@ -270,7 +272,7 @@ export function buildCompactSmartAiPayload(params: {
   const history = Array.isArray(params.history)
     ? params.history.slice(-MAX_SMART_AI_HISTORY_TURNS).map((turn) => ({
         role: turn.role,
-        text: String(turn.text ?? '').slice(0, 90),
+        text: String(turn.text ?? '').slice(0, MAX_SMART_AI_HISTORY_CHARS),
       }))
     : [];
 

@@ -80,7 +80,7 @@ test('shouldInvokeSmartAi enforces daily date rollover, VAD gate, cooldowns, and
   assert.equal(noise.invoke, false);
   assert.equal(noise.reason, 'noise_rejected');
 
-  // Routine single-word speech & repeat taps stay $0 local
+  // Routine single-word speech stays $0 local when no recent conversation occurred
   const singleWord = shouldInvokeSmartAi(
     { kind: 'speech', transcript: 'hi', speechGateConfirmed: true },
     BASE_SETTINGS,
@@ -89,6 +89,23 @@ test('shouldInvokeSmartAi enforces daily date rollover, VAD gate, cooldowns, and
   );
   assert.equal(singleWord.invoke, false);
   assert.equal(singleWord.reason, 'routine_local');
+
+  // 1-word toddler answers DO invoke Smart AI when hasRecentConversation is true
+  for (const answer of ['Purple', 'Pizza', 'Dinosaur', 'Yes']) {
+    const replyTurn = shouldInvokeSmartAi(
+      {
+        kind: 'speech',
+        transcript: answer,
+        speechGateConfirmed: true,
+        hasRecentConversation: true,
+      },
+      BASE_SETTINGS,
+      true,
+      10_000
+    );
+    assert.equal(replyTurn.invoke, true);
+    assert.equal(replyTurn.reason, 'ok');
+  }
 
   const repeatProp = shouldInvokeSmartAi(
     { kind: 'first_prop_tap', isRepeat: true },
@@ -164,7 +181,8 @@ test('daily counter helpers increment, rollover, and reset cleanly', () => {
   assert.equal(reset.dailyAiCallCount, 0);
 });
 
-test('buildCompactSmartAiPayload caps history to 4 turns and maps species voice', () => {
+test('buildCompactSmartAiPayload caps history to 6 turns (140 chars each) and maps species voice', () => {
+  const longText = 'A'.repeat(180);
   const payload = buildCompactSmartAiPayload({
     aiBrainTier: 'lite',
     includeVoice: true,
@@ -185,13 +203,16 @@ test('buildCompactSmartAiPayload caps history to 4 turns and maps species voice'
       { role: 'pet', text: '4' },
       { role: 'evie', text: '5' },
       { role: 'pet', text: '6' },
+      { role: 'evie', text: '7' },
+      { role: 'pet', text: longText },
     ],
   });
   assert.equal(payload.voice, 'Zephyr');
   assert.equal(payload.species, 'Unicorn');
   assert.equal(payload.timeOfDay, 'night');
-  assert.equal(payload.history.length, 4);
+  assert.equal(payload.history.length, 6);
   assert.equal(payload.history[0].text, '3');
+  assert.equal(payload.history[5].text.length, 140);
 });
 
 test('executeSmartAiJsonWithFallback falls back silently on offline, timeout, HTTP 429/500/503, and network errors', async () => {

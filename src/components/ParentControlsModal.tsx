@@ -74,6 +74,9 @@ export const ParentControlsModal: React.FC<ParentControlsModalProps> = ({
   onClose,
 }) => {
   const [justAdded, setJustAdded] = useState(false);
+  const [backendStatus, setBackendStatus] = useState<
+    'checking' | 'connected' | 'offline'
+  >(() => (isOnline ? 'checking' : 'offline'));
   const timerRef = useRef<number | null>(null);
 
   useEffect(() => {
@@ -84,6 +87,37 @@ export const ParentControlsModal: React.FC<ParentControlsModalProps> = ({
       }
     };
   }, []);
+
+  useEffect(() => {
+    if (!isOnline) {
+      setBackendStatus('offline');
+      return;
+    }
+
+    const controller = new AbortController();
+    setBackendStatus('checking');
+
+    fetch('/api/health', { signal: controller.signal })
+      .then(async (res) => {
+        if (!res.ok) {
+          setBackendStatus('offline');
+          return;
+        }
+        const data = (await res.json()) as {
+          ok?: boolean;
+          aiConfigured?: boolean;
+        };
+        setBackendStatus(
+          data?.ok && data?.aiConfigured === true ? 'connected' : 'offline'
+        );
+      })
+      .catch((err: unknown) => {
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+        setBackendStatus('offline');
+      });
+
+    return () => controller.abort();
+  }, [isOnline]);
 
   const handleAddCoins = () => {
     onAddBonusCoins();
@@ -169,23 +203,36 @@ export const ParentControlsModal: React.FC<ParentControlsModalProps> = ({
           aria-label="Smart AI & Voice Settings"
           className="rounded-2xl bg-[#FAF2E3] border-2 border-[#2D231E]/85 p-3.5 sm:p-4 flex flex-col gap-3.5"
         >
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5">
-              <Sparkles className="w-4 h-4 text-[#8B72D6]" aria-hidden="true" />
-              <h3 className="font-display text-sm sm:text-base font-extrabold text-[#2D231E]">
-                Smart AI &amp; Voice
-              </h3>
+          <div className="flex flex-col gap-1">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                <Sparkles className="w-4 h-4 text-[#8B72D6]" aria-hidden="true" />
+                <h3 className="font-display text-sm sm:text-base font-extrabold text-[#2D231E]">
+                  Smart AI &amp; Voice
+                </h3>
+              </div>
+              <span
+                data-testid="parent-online-status"
+                className={`px-2 py-0.5 rounded-full text-[11px] font-bold border ${
+                  isOnline
+                    ? 'bg-[#E6FAF7] text-[#1F7A72] border-[#2BA89E]/40'
+                    : 'bg-[#FFF0E8] text-[#B8543C] border-[#F4715E]/40'
+                }`}
+              >
+                {isOnline ? 'Online' : 'Offline — Free Local $0'}
+              </span>
             </div>
-            <span
-              data-testid="parent-online-status"
-              className={`px-2 py-0.5 rounded-full text-[11px] font-bold border ${
-                isOnline
-                  ? 'bg-[#E6FAF7] text-[#1F7A72] border-[#2BA89E]/40'
-                  : 'bg-[#FFF0E8] text-[#B8543C] border-[#F4715E]/40'
-              }`}
+            <p
+              data-testid="parent-backend-status"
+              className="text-[11px] font-semibold text-[#5C493E]"
             >
-              {isOnline ? 'Online' : 'Offline — Free Local $0'}
-            </span>
+              Backend:{' '}
+              {backendStatus === 'connected'
+                ? 'Connected'
+                : backendStatus === 'checking'
+                  ? 'Checking...'
+                  : 'Offline Local Fallback'}
+            </p>
           </div>
 
           {/* 3-Way Brain Tier */}
