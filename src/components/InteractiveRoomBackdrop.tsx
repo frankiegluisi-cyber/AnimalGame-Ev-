@@ -3,11 +3,18 @@ import type { RoomScene } from '../game/petEngine';
 import type { CompanionCue } from '../game/localCompanion';
 import { soundFx } from '../game/soundFx';
 import {
+  BEDROOM_DAY_NIGHT_CONFIG,
+  STARLOW_COLOR_MODES,
+  getBedroomVariantConfig,
+  getNextStarlowColor,
   getRoomThemePackVisual,
+  getStarlowColorMode,
   resolveCombinedRoomTheme,
+  type AmbientParticlePreset,
   type FloatingPropStyle,
   type PosterMotif,
   type RugPattern,
+  type StarlowColorId,
 } from '../game/roomThemes';
 import livingRoomWebp from '../assets/images/pip_living_room.webp';
 import bathRoomWebp from '../assets/images/pip_bath_room.webp';
@@ -136,6 +143,140 @@ function FloatingMotifGlyph({ style, accent }: { style: FloatingPropStyle; accen
   return <span style={{ color: accent }}>✦</span>;
 }
 
+function AmbientRoomParticles({
+  particles,
+}: {
+  particles: readonly AmbientParticlePreset[];
+}) {
+  return (
+    <div
+      aria-hidden="true"
+      data-testid="room-ambient-particles"
+      className="pointer-events-none absolute inset-0 z-2 overflow-hidden"
+    >
+      {particles.map((p) => {
+        const baseStyle: React.CSSProperties = {
+          left: `${p.leftPct}%`,
+          top: `${p.topPct}%`,
+          animationDelay: `${p.delaySec}s`,
+          animationDuration: `${p.durationSec}s`,
+        };
+
+        if (p.kind === 'shooting_star') {
+          return (
+            <span
+              key={p.id}
+              style={{
+                ...baseStyle,
+                width: `${p.sizePx}px`,
+                background: `linear-gradient(90deg, rgba(255,255,255,0) 0%, ${p.color} 100%)`,
+              }}
+              className="absolute h-[2.5px] rounded-full animate-shooting-star"
+            />
+          );
+        }
+
+        if (p.kind === 'water_ripple') {
+          return (
+            <span
+              key={p.id}
+              style={{
+                ...baseStyle,
+                width: `${p.sizePx}px`,
+                height: `${Math.round(p.sizePx * 0.36)}px`,
+                borderColor: p.color,
+              }}
+              className="absolute rounded-full border-2 opacity-60 animate-water-ripple"
+            />
+          );
+        }
+
+        if (p.kind === 'steam_wisp') {
+          return (
+            <span
+              key={p.id}
+              style={{
+                ...baseStyle,
+                color: p.color,
+                fontSize: `${p.sizePx}px`,
+              }}
+              className="absolute font-bold leading-none animate-steam-rise"
+            >
+              ∿
+            </span>
+          );
+        }
+
+        if (p.kind === 'bath_bubble') {
+          return (
+            <span
+              key={p.id}
+              style={{
+                ...baseStyle,
+                width: `${p.sizePx}px`,
+                height: `${p.sizePx}px`,
+                backgroundColor: p.color,
+                borderColor: '#4CC2E0',
+              }}
+              className="absolute rounded-full border-[1.5px] opacity-80 animate-ambient-drift"
+            />
+          );
+        }
+
+        if (p.kind === 'pastel_feather') {
+          return (
+            <span
+              key={p.id}
+              style={{
+                ...baseStyle,
+                color: p.color,
+                fontSize: `${p.sizePx}px`,
+              }}
+              className="absolute leading-none animate-ambient-drift"
+            >
+              ❦
+            </span>
+          );
+        }
+
+        if (
+          p.kind === 'constellation_star' ||
+          p.kind === 'tile_glint' ||
+          p.kind === 'counter_gleam' ||
+          p.kind === 'star_dust'
+        ) {
+          return (
+            <span
+              key={p.id}
+              style={{
+                ...baseStyle,
+                color: p.color,
+                fontSize: `${p.sizePx}px`,
+              }}
+              className="absolute leading-none animate-spot-twinkle"
+            >
+              ✦
+            </span>
+          );
+        }
+
+        return (
+          <span
+            key={p.id}
+            style={{
+              ...baseStyle,
+              width: `${p.sizePx}px`,
+              height: `${p.sizePx}px`,
+              backgroundColor: p.color,
+            }}
+            className="absolute rounded-full animate-ambient-drift"
+          />
+        );
+      })}
+    </div>
+  );
+}
+
 export const InteractiveRoomBackdrop: React.FC<InteractiveRoomBackdropProps> = ({
   room,
   petId,
@@ -149,11 +290,22 @@ export const InteractiveRoomBackdrop: React.FC<InteractiveRoomBackdropProps> = (
   onPropReact,
 }) => {
   const { section, overlay } = resolveCombinedRoomTheme(room, petId);
+  const bedroomVariant = getBedroomVariantConfig(bedtimeMode);
   const themePackVisual = getRoomThemePackVisual(activeRoomTheme);
   const [imageErrorMap, setImageErrorMap] = useState<Record<string, boolean>>({});
   const [fairyLightsOn, setFairyLightsOn] = useState(true);
-  const [nightLightOn, setNightLightOn] = useState(true);
+  const [pendantLit, setPendantLit] = useState(true);
+  const [starlowColor, setStarlowColor] = useState<StarlowColorId>('amber');
+  const [starlowPuff, setStarlowPuff] = useState(false);
   const [bubblesPopped, setBubblesPopped] = useState(false);
+  const [bubblePopStep, setBubblePopStep] = useState(0);
+  const [plantBloomed, setPlantBloomed] = useState(false);
+  const [birdsFlying, setBirdsFlying] = useState(false);
+  const [toastPopped, setToastPopped] = useState(false);
+  const [cookieCrumbsBurst, setCookieCrumbsBurst] = useState(false);
+  const [duckSplashBurst, setDuckSplashBurst] = useState(false);
+  const [constellationLit, setConstellationLit] = useState(false);
+  const [tuckInBurst, setTuckInBurst] = useState(false);
   const [activePropPulse, setActivePropPulse] = useState<string | null>(null);
   const timersRef = useRef<number[]>([]);
 
@@ -166,14 +318,30 @@ export const InteractiveRoomBackdrop: React.FC<InteractiveRoomBackdropProps> = (
     };
   }, []);
 
-  const pulseProp = (propKey: string, durationMs = 700) => {
-    setActivePropPulse(propKey);
+  const scheduleTimeout = (fn: () => void, ms: number) => {
     const id = window.setTimeout(() => {
       timersRef.current = timersRef.current.filter((t) => t !== id);
-      setActivePropPulse((curr) => (curr === propKey ? null : curr));
-    }, durationMs);
+      fn();
+    }, ms);
     timersRef.current.push(id);
   };
+
+  const pulseProp = (propKey: string, durationMs = 700) => {
+    setActivePropPulse(propKey);
+    scheduleTimeout(() => {
+      setActivePropPulse((curr) => (curr === propKey ? null : curr));
+    }, durationMs);
+  };
+
+  const effectiveStarlowId: StarlowColorId =
+    starGlowActive && starlowColor === 'off' ? 'amber' : starlowColor;
+  const effectiveStarlow = getStarlowColorMode(effectiveStarlowId);
+  const ambientParticles =
+    room === 'living' && !bedtimeMode
+      ? section.ambientParticles
+      : room === 'night'
+        ? BEDROOM_DAY_NIGHT_CONFIG.night.ambientParticles
+        : section.ambientParticles;
 
   const webpSrc = WEBP_ROOM_IMAGES[room];
   const propPointerClass = interactive ? 'pointer-events-auto' : 'pointer-events-none';
@@ -215,7 +383,17 @@ export const InteractiveRoomBackdrop: React.FC<InteractiveRoomBackdropProps> = (
             className="relative h-[60%] w-full flex items-center justify-center border-b-[6px] border-[#C99B68]"
             style={{ backgroundColor: '#FFF5DC' }}
           >
-            {/* Wainscoting / Tiled Backsplash */}
+            {/* Cozy Kitchen Shelf & Pastel Spice Jars */}
+            <div className="hidden sm:flex absolute left-[6%] top-[28%] flex-col items-center">
+              <div className="flex items-end gap-1.5 px-2">
+                <div className="w-4 h-6 rounded-t-md bg-[#F48A77] border-2 border-[#2D231E]" />
+                <div className="w-4 h-7 rounded-t-md bg-[#64D2C7] border-2 border-[#2D231E]" />
+                <div className="w-4 h-5 rounded-t-md bg-[#FFD44A] border-2 border-[#2D231E]" />
+              </div>
+              <div className="w-24 h-2.5 rounded-full bg-[#B9804D] border-2 border-[#2D231E]" />
+            </div>
+
+            {/* Wainscoting / Tiled Backsplash & Counter Gleam */}
             <div
               className="absolute bottom-0 inset-x-0 h-[36%] opacity-85 border-t-4 border-[#97C4BA]"
               style={{
@@ -223,6 +401,13 @@ export const InteractiveRoomBackdrop: React.FC<InteractiveRoomBackdropProps> = (
                 backgroundImage:
                   'linear-gradient(90deg, rgba(255,255,255,0.35) 1px, transparent 1px), linear-gradient(rgba(255,255,255,0.35) 1px, transparent 1px)',
                 backgroundSize: '36px 28px',
+              }}
+            />
+            <div
+              className="absolute bottom-0 inset-x-0 h-3 opacity-65"
+              style={{
+                background:
+                  'linear-gradient(90deg, rgba(255,255,255,0.15) 0%, rgba(255,253,247,0.8) 50%, rgba(255,255,255,0.15) 100%)',
               }}
             />
             {/* Sunny Kitchen Window */}
@@ -251,7 +436,11 @@ export const InteractiveRoomBackdrop: React.FC<InteractiveRoomBackdropProps> = (
         >
           <div
             className="relative h-[62%] w-full flex items-center justify-center border-b-[6px] border-[#D7A984]"
-            style={{ backgroundColor: '#FFF0E6' }}
+            style={{
+              backgroundColor: '#FFF0E6',
+              backgroundImage:
+                'repeating-linear-gradient(90deg, rgba(255,255,255,0.28) 0px, rgba(255,255,255,0.28) 28px, transparent 28px, transparent 56px)',
+            }}
           >
             <div
               className="absolute bottom-0 inset-x-0 h-[34%] opacity-80 border-t-4 border-[#E5B8C0]"
@@ -262,6 +451,16 @@ export const InteractiveRoomBackdrop: React.FC<InteractiveRoomBackdropProps> = (
               <div className="absolute top-12 right-8 w-12 h-6 rounded-full bg-white/75" />
               <div className="absolute inset-y-0 left-1/2 -translate-x-1/2 w-1.5 bg-[#C99B72]" />
             </div>
+            {/* Softly Rocking Nursery Crib Silhouette */}
+            <svg
+              viewBox="0 0 110 72"
+              className="hidden sm:block absolute right-[6%] bottom-2 w-28 h-20 opacity-85 origin-bottom animate-crib-rock"
+              aria-hidden="true"
+            >
+              <rect x="14" y="16" width="82" height="36" rx="8" fill="#FFFDF7" stroke="#C99B72" strokeWidth="3.5" />
+              <path d="M28 16 V52 M44 16 V52 M66 16 V52 M82 16 V52" stroke="#C99B72" strokeWidth="2.8" />
+              <path d="M12 58 Q55 70 98 58" fill="none" stroke="#9E6236" strokeWidth="4" strokeLinecap="round" />
+            </svg>
           </div>
           <div
             className="h-[38%] w-full"
@@ -269,6 +468,99 @@ export const InteractiveRoomBackdrop: React.FC<InteractiveRoomBackdropProps> = (
           />
         </div>
       ) : null}
+
+      {/* 1b. Room-Specific Lightweight GPU-Safe Ambient Layers */}
+      {room === 'living' && (
+        <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-1 overflow-hidden">
+          {/* Diagonal Sunbeam Rays */}
+          <div
+            className="absolute -top-12 left-[14%] w-36 sm:w-52 h-[120%] opacity-25 rotate-[18deg]"
+            style={{
+              background:
+                'linear-gradient(180deg, rgba(255,244,180,0.75) 0%, rgba(255,244,180,0) 78%)',
+            }}
+          />
+          <div
+            className="absolute -top-12 right-[18%] w-28 sm:w-40 h-[115%] opacity-20 rotate-[18deg]"
+            style={{
+              background:
+                'linear-gradient(180deg, rgba(255,248,205,0.7) 0%, rgba(255,248,205,0) 75%)',
+            }}
+          />
+          {/* Gently Swaying Warm Golden Curtains */}
+          <div
+            className="hidden sm:block absolute top-0 left-0 w-16 h-48 rounded-br-[42px] opacity-55 origin-top animate-gentle-sway border-r-4"
+            style={{
+              backgroundColor: bedroomVariant.curtainPrimary,
+              borderColor: bedroomVariant.curtainTrim,
+            }}
+          />
+          <div
+            className="hidden sm:block absolute top-0 right-0 w-16 h-48 rounded-bl-[42px] opacity-55 origin-top animate-gentle-sway border-l-4"
+            style={{
+              backgroundColor: bedroomVariant.curtainPrimary,
+              borderColor: bedroomVariant.curtainTrim,
+              animationDelay: '1.1s',
+            }}
+          />
+        </div>
+      )}
+
+      {room === 'bath' && (
+        <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 bottom-[14%] h-[24%] z-1 overflow-hidden">
+          <div
+            className="w-full h-full opacity-35 animate-water-ripple"
+            style={{
+              background:
+                'radial-gradient(ellipse at 50% 50%, rgba(255,255,255,0.55) 0%, rgba(142,213,232,0.18) 55%, rgba(142,213,232,0) 80%)',
+            }}
+          />
+        </div>
+      )}
+
+      {room === 'night' && (
+        <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-1 overflow-hidden">
+          {/* Layered Twilight Curtains */}
+          <div
+            className="hidden sm:block absolute top-0 left-0 w-16 h-52 rounded-br-[44px] opacity-70 origin-top animate-gentle-sway border-r-4"
+            style={{
+              backgroundColor: BEDROOM_DAY_NIGHT_CONFIG.night.curtainPrimary,
+              borderColor: BEDROOM_DAY_NIGHT_CONFIG.night.curtainTrim,
+            }}
+          />
+          <div
+            className="hidden sm:block absolute top-0 right-0 w-16 h-52 rounded-bl-[44px] opacity-70 origin-top animate-gentle-sway border-l-4"
+            style={{
+              backgroundColor: BEDROOM_DAY_NIGHT_CONFIG.night.curtainPrimary,
+              borderColor: BEDROOM_DAY_NIGHT_CONFIG.night.curtainTrim,
+              animationDelay: '1.3s',
+            }}
+          />
+          {/* Subtle Starlow Bedside Glow */}
+          {effectiveStarlow.veilGradient !== 'transparent' && (
+            <div
+              className="absolute inset-0 transition-opacity duration-500"
+              style={{
+                background: effectiveStarlow.veilGradient,
+                opacity: starGlowActive ? 1 : 0.72,
+              }}
+            />
+          )}
+        </div>
+      )}
+
+      {room === 'nursery' && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute left-[2%] sm:left-[6%] bottom-[22%] w-32 h-32 rounded-full opacity-55 z-1 animate-water-ripple"
+          style={{
+            background:
+              'radial-gradient(circle, rgba(255,224,130,0.68) 0%, rgba(255,224,130,0) 70%)',
+          }}
+        />
+      )}
+
+      <AmbientRoomParticles particles={ambientParticles} />
 
       {/* 2. Per-Animal Theme Overlay (Wall Hue, Framed Motif Poster, Floor Rug, Floating Motifs) */}
       <div
@@ -320,14 +612,24 @@ export const InteractiveRoomBackdrop: React.FC<InteractiveRoomBackdropProps> = (
             aria-label="Tap rubber duck"
             onClick={() => {
               soundFx.unlock();
-              soundFx.playSqueak();
+              soundFx.playDuckQuack();
               pulseProp('bath-duck');
+              setDuckSplashBurst(true);
+              scheduleTimeout(() => setDuckSplashBurst(false), 700);
               onPropReact?.('Quack-quack! Splashy rubber ducky!', 'wash');
             }}
             className={`${propPointerClass} absolute left-[4%] sm:left-[8%] bottom-[28%] w-16 h-16 sm:w-20 sm:h-20 rounded-full flex items-center justify-center cursor-pointer transition-transform hover:scale-105 active:scale-95 ${
               activePropPulse === 'bath-duck' ? '-translate-y-4 scale-110' : ''
             }`}
           >
+            {duckSplashBurst && (
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute -top-3 text-xs font-black text-[#4CC2E0] animate-sparkle-pop"
+              >
+                💧 ✦ 💧
+              </span>
+            )}
             <svg viewBox="0 0 64 58" className="w-14 h-12 sm:w-16 sm:h-14 drop-shadow-md" aria-hidden="true">
               <path d="M10 36 C10 26, 22 26, 30 29 C40 31, 48 27, 52 36 C52 46, 42 50, 28 50 C16 50, 10 45, 10 36 Z" fill="#FFD43B" stroke="#2D231E" strokeWidth="3" />
               <circle cx="38" cy="21" r="11" fill="#FFD43B" stroke="#2D231E" strokeWidth="3" />
@@ -347,15 +649,25 @@ export const InteractiveRoomBackdrop: React.FC<InteractiveRoomBackdropProps> = (
               pulseProp('bath-faucet');
               onToggleWater?.();
             }}
-            className={`${propPointerClass} absolute right-[4%] sm:right-[8%] top-[24%] w-16 h-16 sm:w-20 sm:h-20 rounded-3xl bg-[#FFFDF7]/80 hover:bg-[#FFFDF7] border-2 border-[#2D231E] shadow-md flex flex-col items-center justify-center cursor-pointer active:scale-95 transition-transform ${
+            className={`${propPointerClass} absolute right-[4%] sm:right-[8%] top-[24%] w-16 h-16 sm:w-20 sm:h-20 rounded-3xl bg-[#FFFDF7]/85 hover:bg-[#FFFDF7] border-2 border-[#2D231E] shadow-md flex flex-col items-center justify-center cursor-pointer active:scale-95 transition-transform ${
               activePropPulse === 'bath-faucet' ? 'scale-110' : ''
             }`}
           >
+            {waterOn && (
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute -top-2.5 text-xs text-white animate-steam-rise"
+              >
+                ☁
+              </span>
+            )}
             <svg viewBox="0 0 56 50" className="w-11 h-10" aria-hidden="true">
               <path d="M12 18 H34 C40 18, 44 22, 44 28 V32 H34 V27 H12 Z" fill="#9BD7E6" stroke="#2D231E" strokeWidth="2.6" strokeLinejoin="round" />
               <rect x="16" y="10" width="14" height="6" rx="3" fill="#F4715E" stroke="#2D231E" strokeWidth="2.2" />
-              {waterOn && (
+              {waterOn ? (
                 <path d="M36 35 V45 M42 35 V47" stroke="#38B6D8" strokeWidth="3" strokeLinecap="round" />
+              ) : (
+                <circle cx="39" cy="39" r="2.2" fill="#38B6D8" className="animate-spot-twinkle" />
               )}
             </svg>
           </button>
@@ -366,14 +678,12 @@ export const InteractiveRoomBackdrop: React.FC<InteractiveRoomBackdropProps> = (
             aria-label="Pop soap bubbles"
             onClick={() => {
               soundFx.unlock();
-              soundFx.playPop(1.3);
+              const nextStep = (bubblePopStep + 1) % 5;
+              setBubblePopStep(nextStep);
+              soundFx.playPop(1 + nextStep * 0.14);
               setBubblesPopped(true);
-              pulseProp('bath-bubbles', 1400);
-              const t = window.setTimeout(() => {
-                timersRef.current = timersRef.current.filter((x) => x !== t);
-                setBubblesPopped(false);
-              }, 1400);
-              timersRef.current.push(t);
+              pulseProp('bath-bubbles', 1200);
+              scheduleTimeout(() => setBubblesPopped(false), 1200);
               onPropReact?.('Pop-pop! Sparkly soap bubbles!', 'wash');
             }}
             className={`${propPointerClass} absolute right-[5%] sm:right-[10%] bottom-[30%] w-16 h-16 sm:w-20 sm:h-20 rounded-full flex items-center justify-center cursor-pointer active:scale-90 transition-all ${
@@ -382,9 +692,30 @@ export const InteractiveRoomBackdrop: React.FC<InteractiveRoomBackdropProps> = (
           >
             <svg viewBox="0 0 64 64" className="w-14 h-14 drop-shadow-sm" aria-hidden="true">
               <circle cx="26" cy="36" r="15" fill="#E6FBFF" fillOpacity="0.88" stroke="#4CC2E0" strokeWidth="2.6" />
-              <circle cx="44" cy="24" r="10" fill="#E6FBFF" fillOpacity="0.88" stroke="#4CC2E0" strokeWidth="2.4" />
+              <circle cx="44" cy="24" r="10" fill="#FFE8F6" fillOpacity="0.85" stroke="#FF9ED2" strokeWidth="2.4" />
               <circle cx="43" cy="44" r="7" fill="#FFFDF7" fillOpacity="0.9" stroke="#4CC2E0" strokeWidth="2" />
               <path d="M20 29 Q24 25 28 27" stroke="#FFFFFF" strokeWidth="2.5" strokeLinecap="round" fill="none" />
+            </svg>
+          </button>
+
+          <button
+            type="button"
+            data-testid="room-prop-bath-tile"
+            aria-label="Tap rainbow bath tile glint"
+            onClick={() => {
+              soundFx.unlock();
+              soundFx.playWandShimmer();
+              pulseProp('bath-tile');
+              onPropReact?.('Sparkle-shine! Rainbow bath tiles!', 'rainbow_celebrate');
+            }}
+            className={`${propPointerClass} hidden sm:flex absolute left-[16%] top-[23%] w-14 h-14 rounded-2xl items-center justify-center cursor-pointer hover:scale-110 active:scale-95 transition-transform ${
+              activePropPulse === 'bath-tile' ? 'scale-120 rotate-12' : ''
+            }`}
+          >
+            <svg viewBox="0 0 48 48" className="w-11 h-11 drop-shadow-sm" aria-hidden="true">
+              <rect x="8" y="8" width="32" height="32" rx="7" fill="#E6FBFF" stroke="#2D231E" strokeWidth="2.4" />
+              <path d="M14 28 A10 10 0 0 1 34 28" fill="none" stroke="#FF9ED2" strokeWidth="3.5" strokeLinecap="round" />
+              <path d="M18 28 A6 6 0 0 1 30 28" fill="none" stroke="#FFD44A" strokeWidth="3.5" strokeLinecap="round" />
             </svg>
           </button>
         </>
@@ -447,7 +778,7 @@ export const InteractiveRoomBackdrop: React.FC<InteractiveRoomBackdropProps> = (
               soundFx.unlock();
               soundFx.playWandShimmer();
               pulseProp('living-butterfly');
-              onPropReact?.('Flutter-flutter! Hello pretty butterfly!', 'happy' as unknown as CompanionCue);
+              onPropReact?.('Flutter-flutter! Hello pretty butterfly!', 'jump_happy');
             }}
             className={`${propPointerClass} absolute right-[6%] sm:right-[11%] top-[23%] w-14 h-14 sm:w-16 sm:h-16 rounded-full flex items-center justify-center cursor-pointer hover:scale-110 active:scale-95 transition-transform ${
               activePropPulse === 'living-butterfly' ? '-translate-y-3 rotate-12 scale-115' : ''
@@ -459,6 +790,106 @@ export const InteractiveRoomBackdrop: React.FC<InteractiveRoomBackdropProps> = (
               <rect x="26" y="18" width="4" height="18" rx="2" fill="#2D231E" />
             </svg>
           </button>
+
+          <button
+            type="button"
+            data-testid="room-prop-living-plant"
+            aria-label="Tap window-sill plant to sprout flowers"
+            onClick={() => {
+              soundFx.unlock();
+              soundFx.playPop(1.25);
+              setPlantBloomed(true);
+              pulseProp('living-plant');
+              scheduleTimeout(() => setPlantBloomed(false), 1800);
+              onPropReact?.('Pop-bloom! Pretty flowers sprouted!', 'giggle');
+            }}
+            className={`${propPointerClass} hidden sm:flex absolute left-[17%] top-[34%] w-14 h-16 rounded-2xl items-center justify-center cursor-pointer hover:scale-105 active:scale-95 transition-transform ${
+              activePropPulse === 'living-plant' ? '-translate-y-2 scale-110' : ''
+            }`}
+          >
+            <svg viewBox="0 0 52 60" className="w-12 h-14 drop-shadow-sm" aria-hidden="true">
+              <path d="M16 36 H36 L33 52 H19 Z" fill="#E68A5C" stroke="#2D231E" strokeWidth="2.4" strokeLinejoin="round" />
+              <path d="M26 36 V20 M26 30 C18 28, 16 20, 24 22 M26 28 C34 26, 36 18, 28 20" fill="none" stroke="#58C472" strokeWidth="3" strokeLinecap="round" />
+              {plantBloomed && (
+                <>
+                  <circle cx="26" cy="14" r="5.5" fill="#FF9ED2" stroke="#2D231E" strokeWidth="1.8" />
+                  <circle cx="17" cy="20" r="4" fill="#FFD44A" stroke="#2D231E" strokeWidth="1.8" />
+                  <circle cx="35" cy="19" r="4" fill="#FFD44A" stroke="#2D231E" strokeWidth="1.8" />
+                </>
+              )}
+            </svg>
+          </button>
+
+          <button
+            type="button"
+            data-testid="room-prop-living-clock"
+            aria-label="Tap playful cuckoo clock"
+            onClick={() => {
+              soundFx.unlock();
+              soundFx.playCuckooChime();
+              pulseProp('living-clock', 850);
+              onPropReact?.('Cuckoo-cuckoo! Playtime o’clock!', 'ear_flop');
+            }}
+            className={`${propPointerClass} hidden sm:flex absolute right-[18%] top-[18%] w-14 h-16 rounded-2xl items-center justify-center cursor-pointer hover:scale-105 active:scale-95 transition-transform ${
+              activePropPulse === 'living-clock' ? 'animate-snap-wiggle' : ''
+            }`}
+          >
+            {activePropPulse === 'living-clock' && (
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute -top-3 text-sm animate-sparkle-pop"
+              >
+                🐦
+              </span>
+            )}
+            <svg viewBox="0 0 52 58" className="w-12 h-14 drop-shadow-sm" aria-hidden="true">
+              <path d="M10 22 L26 8 L42 22 V48 H10 Z" fill="#C68642" stroke="#2D231E" strokeWidth="2.4" strokeLinejoin="round" />
+              <circle cx="26" cy="31" r="9.5" fill="#FFFDF7" stroke="#2D231E" strokeWidth="2" />
+              <path d="M26 31 V25 M26 31 L31 33" stroke="#2D231E" strokeWidth="2.2" strokeLinecap="round" />
+            </svg>
+          </button>
+
+          <button
+            type="button"
+            data-testid="room-prop-living-prism"
+            aria-label="Tap rainbow prism on the rug"
+            onClick={() => {
+              soundFx.unlock();
+              soundFx.playWandShimmer();
+              pulseProp('living-prism');
+              onPropReact?.('Ooh, rainbow prism sparkles on the rug!', 'rainbow_celebrate');
+            }}
+            className={`${propPointerClass} absolute left-[24%] bottom-[20%] w-16 h-10 rounded-full flex items-center justify-center cursor-pointer hover:scale-110 active:scale-95 transition-transform ${
+              activePropPulse === 'living-prism' ? 'scale-120' : ''
+            }`}
+          >
+            <svg viewBox="0 0 64 30" className="w-14 h-8 opacity-90" aria-hidden="true">
+              <path d="M10 24 A22 18 0 0 1 54 24" fill="none" stroke="#F4715E" strokeWidth="4" strokeLinecap="round" />
+              <path d="M15 24 A17 14 0 0 1 49 24" fill="none" stroke="#FFD44A" strokeWidth="4" strokeLinecap="round" />
+              <path d="M20 24 A12 10 0 0 1 44 24" fill="none" stroke="#64D2C7" strokeWidth="4" strokeLinecap="round" />
+            </svg>
+          </button>
+
+          <button
+            type="button"
+            data-testid="room-prop-living-birds"
+            aria-label="Tap sunny window birds"
+            onClick={() => {
+              soundFx.unlock();
+              soundFx.playBirdChirp();
+              setBirdsFlying(true);
+              pulseProp('living-birds', 950);
+              scheduleTimeout(() => setBirdsFlying(false), 950);
+              onPropReact?.('Tweet-tweet! Little bluebirds flying by!', 'wave');
+            }}
+            className={`${propPointerClass} hidden sm:flex absolute left-[27%] top-[16%] w-16 h-12 rounded-2xl items-center justify-center cursor-pointer hover:scale-110 active:scale-95 transition-transform`}
+          >
+            <span
+              className={`text-lg leading-none ${birdsFlying ? 'animate-bird-fly' : ''}`}
+            >
+              🐦
+            </span>
+          </button>
         </>
       )}
 
@@ -468,17 +899,27 @@ export const InteractiveRoomBackdrop: React.FC<InteractiveRoomBackdropProps> = (
           <button
             type="button"
             data-testid="room-prop-kitchen-fruit"
-            aria-label="Tap kitchen fruit bowl"
+            aria-label="Tap kitchen fruit bowl and cookie jar"
             onClick={() => {
               soundFx.unlock();
-              soundFx.playPop(1.1);
+              soundFx.playGiggle();
+              setCookieCrumbsBurst(true);
               pulseProp('kitchen-fruit');
-              onPropReact?.('Yum-yum! Fresh apples and sunny bananas!', 'eat');
+              scheduleTimeout(() => setCookieCrumbsBurst(false), 700);
+              onPropReact?.('Giggle-crunch! Sweet cookies and fresh fruit!', 'giggle');
             }}
             className={`${propPointerClass} absolute left-[4%] sm:left-[9%] bottom-[29%] w-18 h-16 sm:w-22 sm:h-20 rounded-3xl flex items-center justify-center cursor-pointer hover:scale-105 active:scale-95 transition-transform ${
               activePropPulse === 'kitchen-fruit' ? 'animate-snap-wiggle' : ''
             }`}
           >
+            {cookieCrumbsBurst && (
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute -top-3 text-sm font-black text-[#FFD44A] animate-crumb-burst"
+              >
+                🍪 ✦ 🍓
+              </span>
+            )}
             <svg viewBox="0 0 72 58" className="w-16 h-14 drop-shadow-md" aria-hidden="true">
               <circle cx="26" cy="22" r="9" fill="#F4715E" stroke="#2D231E" strokeWidth="2.4" />
               <circle cx="44" cy="21" r="8.5" fill="#58C472" stroke="#2D231E" strokeWidth="2.4" />
@@ -538,6 +979,52 @@ export const InteractiveRoomBackdrop: React.FC<InteractiveRoomBackdropProps> = (
               <circle cx="28" cy="28" r="2.5" fill="#F4715E" />
             </svg>
           </button>
+
+          <button
+            type="button"
+            data-testid="room-prop-kitchen-toaster"
+            aria-label="Tap toaster for a pop-up toast surprise"
+            onClick={() => {
+              soundFx.unlock();
+              soundFx.playBoing();
+              setToastPopped(true);
+              pulseProp('kitchen-toaster', 900);
+              scheduleTimeout(() => setToastPopped(false), 1200);
+              onPropReact?.('Boing! Happy golden toast popped up!', 'eat');
+            }}
+            className={`${propPointerClass} hidden sm:flex absolute left-[18%] bottom-[29%] w-16 h-16 rounded-2xl items-center justify-center cursor-pointer hover:scale-105 active:scale-95 transition-transform`}
+          >
+            <svg viewBox="0 0 60 56" className="w-14 h-13 drop-shadow-md" aria-hidden="true">
+              <g
+                className="transition-transform duration-200"
+                style={{ transform: toastPopped ? 'translateY(-10px)' : 'translateY(0)' }}
+              >
+                <rect x="18" y="10" width="24" height="20" rx="5" fill="#F5C472" stroke="#2D231E" strokeWidth="2.2" />
+              </g>
+              <rect x="12" y="22" width="36" height="24" rx="7" fill="#FF9ED2" stroke="#2D231E" strokeWidth="2.6" />
+              <rect x="48" y="28" width="4" height="10" rx="2" fill="#2D231E" />
+            </svg>
+          </button>
+
+          <button
+            type="button"
+            data-testid="room-prop-kitchen-pendant"
+            aria-label="Tap swaying kitchen pendant lamp"
+            onClick={() => {
+              soundFx.unlock();
+              soundFx.playSparkleChime();
+              setPendantLit((v) => !v);
+              pulseProp('kitchen-pendant');
+              onPropReact?.('Warm sunny kitchen glow!', 'wave');
+            }}
+            className={`${propPointerClass} absolute left-1/2 -translate-x-1/2 top-[12%] w-16 h-14 rounded-2xl flex items-center justify-center cursor-pointer origin-top animate-gentle-sway`}
+          >
+            <svg viewBox="0 0 56 48" className="w-13 h-11 drop-shadow-sm" aria-hidden="true">
+              <path d="M28 0 V14" stroke="#2D231E" strokeWidth="2.6" />
+              <path d="M12 30 C14 16, 42 16, 44 30 Z" fill={pendantLit ? '#FFD44A' : '#E6DFD3'} stroke="#2D231E" strokeWidth="2.4" />
+              {pendantLit && <circle cx="28" cy="33" r="6" fill="#FFF9D6" />}
+            </svg>
+          </button>
         </>
       )}
 
@@ -572,36 +1059,122 @@ export const InteractiveRoomBackdrop: React.FC<InteractiveRoomBackdropProps> = (
 
           <button
             type="button"
-            data-testid="room-prop-night-lamp"
-            aria-label="Toggle cozy nightlight"
-            aria-pressed={nightLightOn}
+            data-testid="room-prop-night-constellation"
+            aria-label="Tap twinkling constellation stars"
             onClick={() => {
               soundFx.unlock();
-              soundFx.playSoftClick();
-              setNightLightOn((v) => !v);
-              pulseProp('night-lamp');
-              onPropReact?.(
-                nightLightOn
-                  ? 'Soft moonlight glow!'
-                  : 'Warm cozy nightlight ON!',
-                'purr'
-              );
+              soundFx.playSparkleChime();
+              setConstellationLit(true);
+              pulseProp('night-constellation', 1200);
+              scheduleTimeout(() => setConstellationLit(false), 1400);
+              onPropReact?.('Starry constellation twinkle! Make a cozy wish!', 'sleep');
             }}
-            className={`${propPointerClass} absolute left-[4%] sm:left-[7%] bottom-[28%] w-16 h-16 sm:w-20 sm:h-20 rounded-full flex items-center justify-center cursor-pointer hover:scale-105 active:scale-95 transition-transform ${
-              activePropPulse === 'night-lamp' ? 'scale-110' : ''
+            className={`${propPointerClass} absolute left-[18%] top-[16%] w-24 h-14 rounded-2xl flex items-center justify-center cursor-pointer hover:scale-105 active:scale-95 transition-transform`}
+          >
+            <svg viewBox="0 0 96 48" className="w-22 h-12" aria-hidden="true">
+              {constellationLit && (
+                <path
+                  d="M16 30 L38 14 L62 24 L82 12"
+                  fill="none"
+                  stroke="#FFE082"
+                  strokeWidth="2.4"
+                  strokeLinecap="round"
+                />
+              )}
+              <circle cx="16" cy="30" r="3.5" fill="#FFF7C2" />
+              <circle cx="38" cy="14" r="4" fill="#FFE082" />
+              <circle cx="62" cy="24" r="3.5" fill="#FFF7C2" />
+              <circle cx="82" cy="12" r="4" fill="#FFE082" />
+            </svg>
+          </button>
+
+          {/* Starlow Nightlight / Star Friend (Upgrades room-prop-night-lamp) */}
+          <button
+            type="button"
+            data-testid="room-prop-night-lamp"
+            data-starlow-color={effectiveStarlow.id}
+            aria-label={`Tap Starlow nightlight (${effectiveStarlow.label})`}
+            aria-pressed={effectiveStarlow.id !== 'off'}
+            onClick={() => {
+              soundFx.unlock();
+              const nextColor = getNextStarlowColor(starlowColor);
+              const nextIdx = STARLOW_COLOR_MODES.findIndex(
+                (m) => m.id === nextColor
+              );
+              const nextMode = getStarlowColorMode(nextColor);
+              setStarlowColor(nextColor);
+              setStarlowPuff(true);
+              soundFx.playStarlowChime(nextIdx >= 0 ? nextIdx : 0);
+              pulseProp('night-lamp');
+              scheduleTimeout(() => setStarlowPuff(false), 700);
+              onPropReact?.(nextMode.reactionLine, 'purr');
+            }}
+            className={`${propPointerClass} absolute left-[4%] sm:left-[7%] bottom-[28%] w-18 h-18 sm:w-22 sm:h-22 rounded-full flex items-center justify-center cursor-pointer hover:scale-105 active:scale-95 transition-transform ${
+              activePropPulse === 'night-lamp' ? 'scale-115' : ''
             }`}
           >
-            <svg viewBox="0 0 56 56" className="w-13 h-13" aria-hidden="true">
-              {nightLightOn && (
-                <circle cx="28" cy="26" r="22" fill="#FFE082" opacity="0.4" />
+            {starlowPuff && (
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute -top-3 text-base text-[#FFE082] animate-sparkle-pop"
+              >
+                ✦ ★ ✦
+              </span>
+            )}
+            <svg viewBox="0 0 64 64" className="w-16 h-16 drop-shadow-md" aria-hidden="true">
+              {effectiveStarlow.id !== 'off' && (
+                <circle
+                  cx="32"
+                  cy="28"
+                  r={starGlowActive ? 27 : 23}
+                  fill={effectiveStarlow.glowColor}
+                  className="animate-spot-twinkle"
+                />
               )}
               <path
-                d="M31 11 A14 14 0 1 0 42 36 A11 11 0 1 1 31 11 Z"
-                fill={nightLightOn ? '#FFD44A' : '#8A93B8'}
+                d="M32 8 L37.8 20.5 L51 22 L41 31 L43.8 44 L32 37.5 L20.2 44 L23 31 L13 22 L26.2 20.5 Z"
+                fill={effectiveStarlow.starFill}
                 stroke="#2D231E"
                 strokeWidth="2.5"
+                strokeLinejoin="round"
               />
-              <rect x="22" y="42" width="12" height="5" rx="2" fill="#9E6236" stroke="#2D231E" strokeWidth="2" />
+              {/* Starlow cozy face */}
+              <circle cx="27.5" cy="27" r="1.8" fill="#2D231E" />
+              <circle cx="36.5" cy="27" r="1.8" fill="#2D231E" />
+              <ellipse cx="24.5" cy="30" rx="2.3" ry="1.4" fill={effectiveStarlow.cheekColor} opacity="0.85" />
+              <ellipse cx="39.5" cy="30" rx="2.3" ry="1.4" fill={effectiveStarlow.cheekColor} opacity="0.85" />
+              <path d="M29.5 31 Q32 33.5 34.5 31" fill="none" stroke="#2D231E" strokeWidth="1.8" strokeLinecap="round" />
+              <rect x="22" y="48" width="20" height="6" rx="3" fill="#9E6236" stroke="#2D231E" strokeWidth="2" />
+            </svg>
+          </button>
+
+          <button
+            type="button"
+            data-testid="room-prop-night-blanket"
+            aria-label="Tap cozy tuck-in blanket"
+            onClick={() => {
+              soundFx.unlock();
+              soundFx.playPurr();
+              setTuckInBurst(true);
+              pulseProp('night-blanket');
+              scheduleTimeout(() => setTuckInBurst(false), 850);
+              onPropReact?.('Tucked in snug! Sweet sleepy dreams!', 'yawn');
+            }}
+            className={`${propPointerClass} hidden sm:flex absolute right-[15%] bottom-[26%] w-16 h-14 rounded-2xl items-center justify-center cursor-pointer hover:scale-105 active:scale-95 transition-transform ${
+              activePropPulse === 'night-blanket' ? '-translate-y-2 scale-110' : ''
+            }`}
+          >
+            {tuckInBurst && (
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute -top-3 text-sm text-[#FFE082] animate-sparkle-pop"
+              >
+                💤 ✦
+              </span>
+            )}
+            <svg viewBox="0 0 64 48" className="w-14 h-11 drop-shadow-sm" aria-hidden="true">
+              <rect x="8" y="12" width="48" height="28" rx="10" fill="#7D88E6" stroke="#2D231E" strokeWidth="2.6" />
+              <path d="M16 24 H48" stroke="#FFE082" strokeWidth="2.5" strokeLinecap="round" strokeDasharray="5 5" />
             </svg>
           </button>
 
@@ -659,14 +1232,14 @@ export const InteractiveRoomBackdrop: React.FC<InteractiveRoomBackdropProps> = (
           <button
             type="button"
             data-testid="room-prop-nursery-mobile"
-            aria-label="Tap swaying mobile stars"
+            aria-label="Tap swaying mobile wind chime"
             onClick={() => {
               soundFx.unlock();
-              soundFx.playLullaby();
+              soundFx.playTwinkleThreeNote();
               pulseProp('nursery-mobile');
-              onPropReact?.('Ding-a-ling! Swaying nursery stars!', 'wave');
+              onPropReact?.('Ding-a-ling! Soft twinkle wind chime!', 'wave');
             }}
-            className={`${propPointerClass} absolute right-[8%] sm:right-[12%] top-[22%] w-18 h-18 rounded-3xl flex items-center justify-center cursor-pointer hover:scale-105 active:scale-95 transition-transform ${
+            className={`${propPointerClass} absolute right-[8%] sm:right-[12%] top-[22%] w-18 h-18 rounded-3xl flex items-center justify-center cursor-pointer origin-top animate-gentle-sway hover:scale-105 active:scale-95 transition-transform ${
               activePropPulse === 'nursery-mobile' ? 'rotate-6 scale-110' : ''
             }`}
           >
@@ -732,8 +1305,13 @@ export const InteractiveRoomBackdrop: React.FC<InteractiveRoomBackdropProps> = (
           ].map((star, idx) => (
             <span
               key={idx}
-              style={{ left: star.left, top: star.top, animationDelay: star.delay }}
-              className="absolute text-2xl sm:text-3xl text-[#FFE57F] drop-shadow-[0_0_10px_rgba(255,229,127,0.95)] animate-spot-twinkle"
+              style={{
+                left: star.left,
+                top: star.top,
+                animationDelay: star.delay,
+                color: effectiveStarlow.starFill,
+              }}
+              className="absolute text-2xl sm:text-3xl drop-shadow-[0_0_10px_rgba(255,229,127,0.95)] animate-spot-twinkle"
             >
               ✦
             </span>

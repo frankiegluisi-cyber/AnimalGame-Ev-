@@ -2331,7 +2331,7 @@ export default function App() {
       soundFx.playLullabyHush();
       triggerCue('yawn', 'sleepy');
       setSpeechText(
-        `Shhh... starry bedtime wind-down! Cozy night-night time for ${saveStateRef.current.petName}.`
+        `Shhh... tucked in cozy! Sleepy yawn and starry bedtime for ${saveStateRef.current.petName}.`
       );
       showGuideOnce('bed_toggle', 220);
     } else {

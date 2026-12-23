@@ -408,6 +408,136 @@
   animation: sparklePop 640ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
+@keyframes ambientFloatDrift {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(0.95);
+    opacity: 0.4;
+  }
+  50% {
+    transform: translate3d(6px, -12px, 0) scale(1.08);
+    opacity: 0.92;
+  }
+}
+
+@keyframes steamRise {
+  0% {
+    transform: translate3d(0, 4px, 0) scale(0.8);
+    opacity: 0;
+  }
+  25% {
+    opacity: 0.72;
+  }
+  100% {
+    transform: translate3d(6px, -36px, 0) scale(1.15);
+    opacity: 0;
+  }
+}
+
+@keyframes gentleSway {
+  0%, 100% {
+    transform: rotate(-2.5deg);
+  }
+  50% {
+    transform: rotate(2.5deg);
+  }
+}
+
+@keyframes cribRock {
+  0%, 100% {
+    transform: rotate(-1.8deg);
+  }
+  50% {
+    transform: rotate(1.8deg);
+  }
+}
+
+@keyframes waterRipplePulse {
+  0%, 100% {
+    transform: scale(0.88);
+    opacity: 0.35;
+  }
+  50% {
+    transform: scale(1.12);
+    opacity: 0.8;
+  }
+}
+
+@keyframes shootingStarGlide {
+  0%, 74% {
+    transform: translate3d(-12px, -8px, 0) scaleX(0.5);
+    opacity: 0;
+  }
+  80% {
+    opacity: 0.95;
+  }
+  92% {
+    transform: translate3d(130px, 50px, 0) scaleX(1.1);
+    opacity: 0.85;
+  }
+  100% {
+    transform: translate3d(150px, 58px, 0) scaleX(0.7);
+    opacity: 0;
+  }
+}
+
+@keyframes birdFlyBy {
+  0% {
+    transform: translate3d(0, 0, 0) scale(0.9);
+    opacity: 1;
+  }
+  50% {
+    transform: translate3d(38px, -18px, 0) scale(1.06);
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(78px, -30px, 0) scale(0.85);
+    opacity: 0;
+  }
+}
+
+@keyframes crumbBurst {
+  0% {
+    transform: translate3d(0, 0, 0) scale(0.5);
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(var(--bx, 12px), var(--by, -22px), 0) scale(1.05);
+    opacity: 0;
+  }
+}
+
+.animate-ambient-drift {
+  animation: ambientFloatDrift 4.2s ease-in-out infinite;
+}
+
+.animate-steam-rise {
+  animation: steamRise 3.2s ease-out infinite;
+}
+
+.animate-gentle-sway {
+  animation: gentleSway 4.6s ease-in-out infinite;
+}
+
+.animate-crib-rock {
+  animation: cribRock 4s ease-in-out infinite;
+}
+
+.animate-water-ripple {
+  animation: waterRipplePulse 3.6s ease-in-out infinite;
+}
+
+.animate-shooting-star {
+  animation: shootingStarGlide 8.5s ease-out infinite;
+}
+
+.animate-bird-fly {
+  animation: birdFlyBy 950ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-crumb-burst {
+  animation: crumbBurst 680ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-float-gentle,
   .animate-pop-in,
@@ -426,7 +556,15 @@
   .animate-plushie-heart-burst,
   .animate-toy-grab-spring,
   .animate-toy-lid-bounce,
-  .animate-sparkle-pop {
+  .animate-sparkle-pop,
+  .animate-ambient-drift,
+  .animate-steam-rise,
+  .animate-gentle-sway,
+  .animate-crib-rock,
+  .animate-water-ripple,
+  .animate-shooting-star,
+  .animate-bird-fly,
+  .animate-crumb-burst {
     animation: none;
   }
 }

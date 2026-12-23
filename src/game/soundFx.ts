@@ -261,6 +261,36 @@ class SoundEngine {
     this.playTone(1046, 0.18, 'triangle', 0.1, 0.18);
   }
 
+  public playCuckooChime(): void {
+    this.playTone(784, 0.11, 'triangle', 0.1, 0);
+    this.playTone(659, 0.16, 'sine', 0.1, 0.13);
+  }
+
+  public playBirdChirp(): void {
+    this.playTone(1180, 0.08, 'sine', 0.09, 0, 1560);
+    this.playTone(1320, 0.09, 'sine', 0.09, 0.11, 1760);
+  }
+
+  public playDuckQuack(): void {
+    this.playTone(520, 0.1, 'triangle', 0.11, 0, 340);
+    this.playTone(680, 0.11, 'sine', 0.09, 0.12, 410);
+  }
+
+  public playTwinkleThreeNote(): void {
+    const notes = [1046, 784, 1318];
+    notes.forEach((n, idx) => {
+      this.playTone(n, 0.24, 'sine', 0.075, idx * 0.15);
+    });
+  }
+
+  public playStarlowChime(colorIndex: number): void {
+    const baseScale = [587, 659, 740, 880, 440];
+    const idx = Math.abs(Math.floor(colorIndex)) % baseScale.length;
+    const freq = baseScale[idx];
+    this.playTone(freq, 0.22, 'sine', 0.085, 0);
+    this.playTone(freq * 2, 0.26, 'sine', 0.045, 0.06);
+  }
+
   /** Starts a continuous soft rain/splash shower loop while the bath faucet is ON. */
   public startWaterLoop(): void {
     if (this.muted || this.waterNoiseSource) return;
