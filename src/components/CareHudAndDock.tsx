@@ -36,7 +36,12 @@ import {
 
 const PARENT_EXIT_HOLD_MS = 1800;
 
-export type VoiceStatus = 'listening' | 'talking' | 'muted' | 'unavailable';
+export type VoiceStatus =
+  | 'listening'
+  | 'thinking'
+  | 'talking'
+  | 'muted'
+  | 'unavailable';
 export type ParrotEchoState = 'idle' | 'listening' | 'talking';
 
 interface CareHudAndDockProps {
@@ -60,6 +65,7 @@ interface CareHudAndDockProps {
   fullscreenLockEnabled?: boolean;
   onSelectMode: (mode: ActiveMode) => void;
   onToggleMute: () => void;
+  onTapVoiceStatus?: () => void;
   onToggleParrotEcho?: () => void;
   onReplayParrotEcho?: () => void;
   onOpenShop?: () => void;
@@ -99,62 +105,100 @@ function TickleFeatherIcon({ className = 'w-6 h-6' }: { className?: string }) {
 function VoiceStatusIndicator({
   status,
   notice,
+  onTap,
 }: {
   status: VoiceStatus;
   notice?: string | null;
+  onTap?: () => void;
 }) {
   const isListening = status === 'listening';
+  const isThinking = status === 'thinking';
   const isTalking = status === 'talking';
   const isMuted = status === 'muted';
+  const isInteractive = Boolean(onTap && (isTalking || isThinking || isListening));
 
   const label = isTalking
-    ? 'Talking'
-    : isListening
-      ? 'Listening'
-      : isMuted
-        ? 'Muted'
-        : notice || 'Mic Off';
+    ? 'Tap to Talk'
+    : isThinking
+      ? 'Thinking...'
+      : isListening
+        ? 'Listening'
+        : isMuted
+          ? 'Muted'
+          : notice || 'Mic Off';
 
   const dotClass = isTalking
-    ? 'bg-[#F4715E] shadow-[0_0_0_4px_rgba(244,113,94,0.28)] animate-pulse'
-    : isListening
-      ? 'bg-[#2BA89E] shadow-[0_0_0_4px_rgba(43,168,158,0.28)] animate-pulse'
-      : 'bg-[#A89A8E]';
+    ? 'bg-[#F4715E] shadow-[0_0_0_4px_rgba(244,113,94,0.34)] animate-pulse'
+    : isThinking
+      ? 'bg-[#F5B83D] shadow-[0_0_0_4px_rgba(245,184,61,0.34)] animate-bounce'
+      : isListening
+        ? 'bg-[#2BA89E] shadow-[0_0_0_4px_rgba(43,168,158,0.34)] animate-pulse'
+        : 'bg-[#A89A8E]';
+
+  const pillRingClass = isTalking
+    ? 'bg-[#FFF5E8] border-[#F4715E] animate-voice-speak-glow cursor-pointer hover:bg-[#FFEBD6] active:scale-95'
+    : isThinking
+      ? 'bg-[#FFF9E6] border-[#E89B1C] ring-2 ring-[#FFD44A]/65 cursor-pointer active:scale-95'
+      : isListening
+        ? 'bg-[#ECFCF9] border-[#2BA89E] ring-2 ring-[#4AC8BD]/55 cursor-pointer active:scale-95'
+        : 'bg-[#FFFDF7]/92 border-[#2D231E]/85';
 
   return (
-    <div
+    <button
+      type="button"
+      disabled={!isInteractive}
+      onClick={(e) => {
+        e.currentTarget.blur();
+        onTap?.();
+      }}
       role="status"
       aria-live="polite"
+      aria-label={
+        isTalking
+          ? 'Pet is speaking. Tap to interrupt and talk now.'
+          : isThinking
+            ? 'Pet is thinking. Tap to cancel.'
+            : label
+      }
       data-testid="voice-status-indicator"
       data-voice-status={status}
-      className="pointer-events-none select-none inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1 rounded-full bg-[#FFFDF7]/92 border-2 border-[#2D231E]/85 shadow-sm text-[11px] font-display font-bold text-[#2D231E]"
+      className={`select-none inline-flex items-center gap-1.5 min-h-[42px] px-2.5 sm:px-3 py-1 rounded-full border-2 shadow-sm text-xs font-display font-extrabold text-[#2D231E] transition-all duration-150 ${pillRingClass} ${
+        isInteractive ? 'pointer-events-auto' : 'pointer-events-none'
+      }`}
     >
       <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${dotClass}`} />
       <svg
         viewBox="0 0 20 20"
-        className="w-3.5 h-3.5 shrink-0 text-[#2D231E]"
+        className="w-4 h-4 shrink-0 text-[#2D231E]"
         aria-hidden="true"
       >
         {isTalking ? (
+          <path
+            d="M4 8v4M7.5 5.5v9M11 4v12M14.5 6.5v7M17.5 8.5v3"
+            stroke="#F4715E"
+            strokeWidth="2.1"
+            strokeLinecap="round"
+          />
+        ) : isThinking ? (
           <>
-            <path
-              d="M4 8v4M7.5 5.5v9M11 4v12M14.5 6.5v7M17.5 8.5v3"
-              stroke="#F4715E"
-              strokeWidth="2"
-              strokeLinecap="round"
-            />
+            <circle cx="5.5" cy="10" r="2" fill="#E89B1C" />
+            <circle cx="10" cy="10" r="2" fill="#F4715E" />
+            <circle cx="14.5" cy="10" r="2" fill="#2BA89E" />
           </>
         ) : isListening ? (
           <>
-            <path
-              d="M7.5 14.5c0 1.4 1 2.2 2.1 2.2 1.1 0 1.9-.7 2.2-1.8.4-1.3 1.4-2 2.2-3 1.1-1.3 1.5-2.6 1.5-4.1A5.2 5.2 0 0 0 5.3 6.2"
-              fill="none"
-              stroke="#2BA89E"
-              strokeWidth="1.9"
-              strokeLinecap="round"
+            <rect
+              x="7.2"
+              y="3"
+              width="5.6"
+              height="8.5"
+              rx="2.8"
+              fill="#2BA89E"
+              stroke="#2D231E"
+              strokeWidth="1.5"
             />
             <path
-              d="M8.5 8.2a2.2 2.2 0 0 1 3.7 1.6c0 1-.8 1.5-1.3 2.2"
+              d="M5 9.8a5 5 0 0 0 10 0M10 14.8v2.5M7.5 17.3h5"
               fill="none"
               stroke="#2D231E"
               strokeWidth="1.6"
@@ -171,7 +215,7 @@ function VoiceStatusIndicator({
         )}
       </svg>
       <span className="hidden sm:inline whitespace-nowrap">{label}</span>
-    </div>
+    </button>
   );
 }
 
@@ -238,6 +282,7 @@ export const CareHudAndDock: React.FC<CareHudAndDockProps> = ({
   fullscreenLockEnabled = true,
   onSelectMode,
   onToggleMute,
+  onTapVoiceStatus,
   onToggleParrotEcho,
   onReplayParrotEcho,
   onOpenShop,
@@ -551,7 +596,11 @@ export const CareHudAndDock: React.FC<CareHudAndDockProps> = ({
             )}
           </button>
 
-          <VoiceStatusIndicator status={voiceStatus} notice={voiceNotice} />
+          <VoiceStatusIndicator
+            status={voiceStatus}
+            notice={voiceNotice}
+            onTap={onTapVoiceStatus}
+          />
 
           <button
             type="button"

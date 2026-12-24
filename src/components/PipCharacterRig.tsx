@@ -14,6 +14,7 @@ import type {
   TickleSpotId,
 } from '../game/localCompanion';
 import { FoodArtwork, ToySvg, type SillyToyItem } from './DraggableCareTools';
+import { SpeciesThoughtBubble } from './SpeciesThoughtBubble';
 
 interface PetPalette {
   furLight: string;
@@ -182,6 +183,10 @@ interface PipCharacterRigProps {
   isSpeaking: boolean;
   mouthAmplitudeRef?: React.RefObject<number | null>;
   isListening?: boolean;
+  isThinking?: boolean;
+  isDanceParty?: boolean;
+  danceBeatStep?: number;
+  isHidingPeekaboo?: boolean;
   isNapping: boolean;
   bedtimeMode?: boolean;
   room: RoomScene;
@@ -198,6 +203,7 @@ interface PipCharacterRigProps {
   waterOn?: boolean;
   activeNudge?: GentleNudgeKind | null;
   cravedSnack?: SnackItem | null;
+  onTapToInterrupt?: () => void;
   onTickleSpot?: (spot: TickleSpotId, clientX: number, clientY: number) => void;
   onTapPlayedToy?: (
     toy: ActivePlayedToy,
@@ -244,6 +250,10 @@ export const PipCharacterRig: React.FC<PipCharacterRigProps> = ({
   isSpeaking,
   mouthAmplitudeRef,
   isListening = false,
+  isThinking = false,
+  isDanceParty = false,
+  danceBeatStep = 0,
+  isHidingPeekaboo = false,
   isNapping,
   bedtimeMode = false,
   room,
@@ -260,6 +270,7 @@ export const PipCharacterRig: React.FC<PipCharacterRigProps> = ({
   waterOn = false,
   activeNudge = null,
   cravedSnack = null,
+  onTapToInterrupt,
   onTickleSpot,
   onTapPlayedToy,
   onHeadPat,
@@ -1485,6 +1496,10 @@ export const PipCharacterRig: React.FC<PipCharacterRigProps> = ({
     e: React.MouseEvent<HTMLButtonElement>
   ) => {
     animStateRef.current.tapSquishTime = 0;
+    if (isSpeaking && onTapToInterrupt) {
+      onTapToInterrupt();
+      return;
+    }
     const rect = e.currentTarget.getBoundingClientRect();
     const cx = e.clientX || rect.left + rect.width / 2;
     const cy = e.clientY || rect.top + rect.height / 2;
@@ -1506,10 +1521,29 @@ export const PipCharacterRig: React.FC<PipCharacterRigProps> = ({
       data-pet-id={petId}
       data-emotion={emotion}
       data-cue={animationCue}
-      className={`relative w-[290px] h-[300px] max-h-[46dvh] sm:w-[375px] sm:h-[385px] sm:max-h-[50dvh] md:w-[425px] md:h-[435px] md:max-h-[54dvh] flex items-center justify-center select-none ${
+      data-voice-ring={
+        isSpeaking ? 'speaking' : isThinking ? 'thinking' : isListening ? 'listening' : 'idle'
+      }
+      className={`relative w-[290px] h-[300px] max-h-[46dvh] sm:w-[375px] sm:h-[385px] sm:max-h-[50dvh] md:w-[425px] md:h-[435px] md:max-h-[54dvh] flex items-center justify-center select-none transition-transform duration-300 ${
         interactive ? 'pointer-events-auto' : 'pointer-events-none'
-      }`}
+      } ${isHidingPeekaboo ? 'translate-y-[18%] scale-90 opacity-65' : ''}`}
     >
+      {/* Warm Active Voice State Glow Rings (Listening / Speaking Tap-to-Interrupt) */}
+      {interactive && isSpeaking && (
+        <div
+          data-testid="pet-speaking-glow-ring"
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-[10%] rounded-full border-[4px] border-[#FFD44A]/80 animate-voice-speak-glow z-0"
+        />
+      )}
+      {interactive && !isSpeaking && !isThinking && isListening && (
+        <div
+          data-testid="pet-listening-ring"
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-[11%] rounded-full border-[3.5px] border-dashed border-[#4AC8BD]/70 bg-[#B6F3EC]/10 animate-voice-listen-ring z-0"
+        />
+      )}
+
       {/* Pooled particle overlay canvas scoped to character stage */}
       <canvas
         ref={canvasRef}
@@ -1531,8 +1565,14 @@ export const PipCharacterRig: React.FC<PipCharacterRigProps> = ({
         </div>
       )}
 
+      {/* Species-Tailored Comic Thinking Thought Bubble */}
+      <SpeciesThoughtBubble
+        petId={petId}
+        visible={Boolean(isThinking && !isSpeaking)}
+      />
+
       {/* Gentle Floating Thought-Bubble for Species Favorite-Food Craving / Bath Nudges */}
-      {activeNudge && (
+      {activeNudge && !isThinking && (
         <div
           data-testid="pip-nudge-thought"
           data-nudge-kind={activeNudge}
@@ -1585,8 +1625,11 @@ export const PipCharacterRig: React.FC<PipCharacterRigProps> = ({
 
       {/* Character SVG Rig + Drop Zone */}
       <div
+        key={isDanceParty && danceBeatStep > 0 ? `dance-bop-${danceBeatStep}` : 'rig-steady'}
         data-testid="pip-drop-zone"
-        className="relative z-10 w-[248px] h-[264px] max-h-[44dvh] sm:w-[312px] sm:h-[330px] sm:max-h-[48dvh] md:w-[356px] md:h-[374px] md:max-h-[52dvh] aspect-[375/395]"
+        className={`relative z-10 w-[248px] h-[264px] max-h-[44dvh] sm:w-[312px] sm:h-[330px] sm:max-h-[48dvh] md:w-[356px] md:h-[374px] md:max-h-[52dvh] aspect-[375/395] ${
+          isDanceParty && danceBeatStep > 0 ? 'animate-dance-bop' : ''
+        }`}
       >
         {/* Glowing Face / Mouth Drop Highlight when hovering food */}
         {isFoodHovering && (

@@ -9,6 +9,8 @@ class SoundEngine {
   private waterTimer: number | null = null;
   private waterNoiseSource: AudioBufferSourceNode | null = null;
   private waterGainNode: GainNode | null = null;
+  private danceLoopTimer: number | null = null;
+  private danceStep = 0;
 
   private computeTargetGain(): number {
     if (this.ducked) {
@@ -65,6 +67,7 @@ class SoundEngine {
     this.muted = muted;
     if (muted) {
       this.stopWaterLoop();
+      this.stopDanceMarimbaLoop();
     }
   }
 
@@ -100,6 +103,7 @@ class SoundEngine {
     this.duckMode = mode;
     if (ducked && mode === 'record') {
       this.stopWaterLoop();
+      this.stopDanceMarimbaLoop();
     }
     if (!this.ctx || !this.masterGainNode || this.muted) return;
     try {
@@ -447,6 +451,99 @@ class SoundEngine {
       }
       this.waterGainNode = null;
     }
+  }
+
+  /** One gentle, low-volume upward 2-note chime signaling the pet is listening. */
+  public playListenChime(): void {
+    if (this.muted || (this.ducked && this.duckMode === 'record')) return;
+    this.playTone(587, 0.1, 'sine', 0.055, 0);
+    this.playTone(880, 0.14, 'sine', 0.05, 0.075);
+  }
+
+  /** Warm wooden marimba note helper (fundamental sine + soft 4th-harmonic wooden knock). */
+  private playMarimbaNote(freq: number, volume: number, delaySec = 0): void {
+    this.playTone(freq, 0.19, 'sine', volume, delaySec);
+    this.playTone(freq * 4, 0.035, 'triangle', volume * 0.18, delaySec);
+  }
+
+  /**
+   * Joyful Web Audio marimba beat loop for Dance Party (strictly respects maxVolumeCap & mute).
+   * Fires `onBeat(step)` on every beat so pet bop & tappable beat sparkles stay synced.
+   */
+  public startDanceMarimbaLoop(onBeat?: (step: number) => void): void {
+    if (this.muted || (this.ducked && this.duckMode === 'record')) return;
+    if (this.danceLoopTimer !== null) return;
+    const ctx = this.ensureContext();
+    if (!ctx || typeof window === 'undefined') return;
+
+    // Cheerful C-major pentatonic toddler marimba groove (8-step bar at ~112 BPM)
+    const melody = [523, 659, 784, 659, 880, 784, 659, 587];
+    const bass = [262, 0, 196, 0, 220, 0, 196, 0];
+
+    const playStep = () => {
+      if (this.muted || (this.ducked && this.duckMode === 'record')) {
+        this.stopDanceMarimbaLoop();
+        return;
+      }
+      const step = this.danceStep % melody.length;
+      const melFreq = melody[step];
+      const bassFreq = bass[step];
+      const duckScale = this.ducked ? 0.35 : 1;
+
+      this.playMarimbaNote(melFreq, 0.075 * duckScale, 0);
+      if (bassFreq > 0) {
+        this.playMarimbaNote(bassFreq, 0.06 * duckScale, 0);
+      }
+      // Subtle off-beat marimba sparkle on beats 2 & 6
+      if (step === 2 || step === 6) {
+        this.playMarimbaNote(melFreq * 1.5, 0.035 * duckScale, 0.25);
+      }
+      onBeat?.(this.danceStep);
+      this.danceStep += 1;
+    };
+
+    playStep();
+    this.danceLoopTimer = window.setInterval(playStep, 520);
+  }
+
+  public stopDanceMarimbaLoop(): void {
+    if (this.danceLoopTimer !== null && typeof window !== 'undefined') {
+      window.clearInterval(this.danceLoopTimer);
+      this.danceLoopTimer = null;
+    }
+  }
+
+  public playBeatSparkle(step = 0): void {
+    const pentatonic = [784, 880, 1046, 1175, 1318];
+    const freq = pentatonic[Math.abs(step) % pentatonic.length];
+    this.playMarimbaNote(freq, 0.095, 0);
+    this.playTone(freq * 1.5, 0.14, 'sine', 0.05, 0.05);
+  }
+
+  public playMaracaRattle(): void {
+    this.playTone(1350, 0.045, 'triangle', 0.06, 0, 1620);
+    this.playTone(1580, 0.045, 'triangle', 0.055, 0.055, 1280);
+    this.playTone(1440, 0.05, 'triangle', 0.06, 0.11, 1740);
+  }
+
+  public playPeekabooPop(): void {
+    this.playTone(440, 0.11, 'sine', 0.09, 0, 680);
+    this.playTone(784, 0.16, 'triangle', 0.1, 0.1, 1046);
+    this.playTone(1046, 0.18, 'sine', 0.08, 0.2);
+  }
+
+  public playChestFanfare(): void {
+    const notes = [523, 659, 784, 1046, 1318];
+    notes.forEach((n, idx) => {
+      this.playTone(n, 0.2, 'triangle', 0.095, idx * 0.07);
+    });
+  }
+
+  public playRainbowTreatSfx(): void {
+    const shimmer = [587, 740, 880, 1175, 1397];
+    shimmer.forEach((n, idx) => {
+      this.playTone(n, 0.17, 'sine', 0.08, idx * 0.055);
+    });
   }
 }
 

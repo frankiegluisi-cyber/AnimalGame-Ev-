@@ -16,10 +16,10 @@ import {
   type RoomScene,
 } from './petEngine.ts';
 
-export const SMART_AI_TIMEOUT_MS = 3500;
+export const SMART_AI_TIMEOUT_MS = 7500;
 export const SMART_AI_SPEECH_COOLDOWN_MS = 1500;
 export const SMART_AI_TACTILE_COOLDOWN_MS = 4000;
-export const MAX_SMART_AI_HISTORY_TURNS = 6;
+export const MAX_SMART_AI_HISTORY_TURNS = 8;
 export const MAX_SMART_AI_HISTORY_CHARS = 140;
 
 export type SmartAiEventKind =
@@ -87,6 +87,8 @@ export interface CompactSmartAiPayload {
   room: RoomScene;
   timeOfDay: 'day' | 'night';
   lastAction: string;
+  favoriteFood: string;
+  favoriteToy: string;
   favoriteItem: string;
   recentTranscript: string;
   meters: CareMeters;
@@ -289,7 +291,11 @@ export function shouldInvokeSmartAi(
     const inConversation = Boolean(
       event.hasRecentConversation || event.isActiveTurn
     );
-    if (!inConversation && isRoutineSingleWordSpeech(transcript)) {
+    if (
+      !inConversation &&
+      !isShortToddlerAnswer(transcript) &&
+      isRoutineSingleWordSpeech(transcript)
+    ) {
       return deny('routine_local');
     }
     thinkingLevel = isOpenEndedSpeechPrompt(transcript)
@@ -337,7 +343,9 @@ export function buildCompactSmartAiPayload(params: {
   const voiceProfile = getPetVoiceProfile(petId);
   const foods = getFoodsForPet(petId);
   const toys = getToysForPet(petId);
-  const favoriteItem = `${foods[0]?.name ?? 'Berry Cupcake'} & ${toys[0]?.name ?? 'Bouncy Ball'}`;
+  const favoriteFood = foods[0]?.name ?? 'Berry Cupcake';
+  const favoriteToy = toys[0]?.name ?? 'Bouncy Ball';
+  const favoriteItem = `${favoriteFood} & ${favoriteToy}`;
   const history = Array.isArray(params.history)
     ? params.history.slice(-MAX_SMART_AI_HISTORY_TURNS).map((turn) => ({
         role: turn.role,
@@ -356,6 +364,8 @@ export function buildCompactSmartAiPayload(params: {
     room: params.room,
     timeOfDay: params.bedtimeMode ? 'night' : 'day',
     lastAction: String(params.lastAction ?? 'talking').slice(0, 80),
+    favoriteFood,
+    favoriteToy,
     favoriteItem,
     recentTranscript: String(params.recentTranscript ?? '').trim().slice(0, 220),
     meters: { ...params.saveState.meters },

@@ -104,7 +104,27 @@ import {
   type ApiHealthStatus,
 } from './components/ParentControlsModal';
 import { InteractiveRoomBackdrop } from './components/InteractiveRoomBackdrop';
+import { MiniEventsLayer } from './components/MiniEventsLayer';
 import { CoinIcon } from './components/HudIcons';
+import { getRoomThemePackVisual } from './game/roomThemes';
+import {
+  claimDailyPlayBoardChest,
+  createCoinCooldownThrottler,
+  DAILY_BOARD_CHEST_REWARD,
+  getNextUnvisitedHotspot,
+  markDailyPlayGoal,
+  maybeSpawnMiniEvent,
+  MINI_EVENT_DURATION_MS,
+  PEEKABOO_COIN_REWARD,
+  PLAYDATE_WAVE_COIN_REWARD,
+  RAINBOW_TREAT_COIN_REWARD,
+  resolveDailyPlayBoard,
+  shouldAllowAutoHintGuide,
+  type ActiveMiniEvent,
+  type ActiveMiniEventKind,
+  type CoinEarnBucket,
+  type DailyGoalKey,
+} from './game/phase2Helpers';
 import {
   BEDTIME_ACTIVITIES,
   DEV_BONUS_COINS,
@@ -135,7 +155,7 @@ import {
 type GameShellState = 'title' | 'playing' | 'paused';
 
 const SAVE_STORAGE_KEY = PET_SAVE_STORAGE_KEY;
-const SILENCE_DEBOUNCE_MS = 1150;
+const SILENCE_DEBOUNCE_MS = 650;
 const RECENT_CONVERSATION_WINDOW_MS = 45_000;
 const SPEECH_POST_CANCEL_DELAY_MS = 20;
 const RESUME_LISTENING_COOLDOWN_MS = 200;
@@ -276,6 +296,7 @@ export default function App() {
     `Hi! I am ${saveState.petName}! Just talk to me or drag a yummy snack!`
   );
   const [isSpeaking, setIsSpeaking] = useState(false);
+  const [isThinking, setIsThinking] = useState(false);
   const [muted, setMuted] = useState(false);
   const [voiceStatus, setVoiceStatus] = useState<VoiceStatus>(() =>
     getSpeechRecognitionCtor() ? 'listening' : 'unavailable'
@@ -340,7 +361,18 @@ export default function App() {
   const [showParentControls, setShowParentControls] = useState(false);
   const [starGlowActive, setStarGlowActive] = useState(false);
 
+  // Master Phase 2: Dance Party beat pulse, glowing hotspot hint, and 4 zero-API mini-events
+  const [danceBeatStep, setDanceBeatStep] = useState(0);
+  const [highlightedHotspotId, setHighlightedHotspotId] = useState<string | null>(null);
+  const [activeMiniEvent, setActiveMiniEvent] = useState<ActiveMiniEvent | null>(null);
+
   // Refs for stable zero-echo voice loop & timers
+  const coinThrottlerRef = useRef(createCoinCooldownThrottler());
+  const lastListenChimeAtRef = useRef(0);
+  const visitedHotspotsRef = useRef<Set<string>>(new Set());
+  const lastAutoHintAtRef = useRef(0);
+  const lastMiniEventEndedAtRef = useRef(0);
+  const lastMiniEventKindRef = useRef<ActiveMiniEventKind | null>(null);
   const starGlowTimerRef = useRef<number | null>(null);
   const bedtimeStoryIdxRef = useRef(0);
   const saveStateRef = useRef(saveState);
@@ -378,6 +410,11 @@ export default function App() {
   const lastSpeechErrorRef = useRef<string | null>(null);
   const speechPausedForRetriesRef = useRef(false);
   const speechTurnTokenRef = useRef(0);
+  const pendingSpeechRemainderRef = useRef<{
+    text: string;
+    emotion: SpeechMood | PetEmotion;
+    turnToken: number;
+  } | null>(null);
   const serverTtsAbortRef = useRef<AbortController | null>(null);
   const smartAiAbortRef = useRef<AbortController | null>(null);
   const smartAiTurnTokenRef = useRef(0);
@@ -389,7 +426,6 @@ export default function App() {
   const lastEchoUiLevelAtRef = useRef(0);
   const parrotMicFallbackTimerRef = useRef<number | null>(null);
   const smartGateRunningRef = useRef(false);
-  const smartGateDisabledRef = useRef(false);
   const speechGateActiveRef = useRef(false);
   const speechGateLastActiveAtRef = useRef(0);
   const lastPetReplyAtRef = useRef(0);
@@ -548,16 +584,18 @@ export default function App() {
     []
   );
 
-  // === STEP 2: ENCHANTED GUIDING LINE (ONCE PER SEGMENT) ===
+  // === STEP 2: ENCHANTED GUIDING LINE (ONCE PER SEGMENT, RESPECTING CARE NUDGE FREQUENCY) ===
   const dismissGuide = useCallback(() => {
     if (guideTriggerTimerRef.current !== null) {
       window.clearTimeout(guideTriggerTimerRef.current);
       guideTriggerTimerRef.current = null;
     }
     setActiveGuide(null);
+    setHighlightedHotspotId(null);
   }, []);
 
   const showGuideOnce = useCallback((segment: GuideSegment, delayMs = 70) => {
+    if (saveStateRef.current.careNudgeFrequency === 'off') return;
     if (shownGuidesRef.current.has(segment)) return;
     if (guideTriggerTimerRef.current !== null) {
       window.clearTimeout(guideTriggerTimerRef.current);
@@ -565,11 +603,21 @@ export default function App() {
     }
     guideTriggerTimerRef.current = window.setTimeout(() => {
       guideTriggerTimerRef.current = null;
+      if (saveStateRef.current.careNudgeFrequency === 'off') return;
       if (shownGuidesRef.current.has(segment)) return;
       if (gameStateRef.current !== 'playing') return;
       shownGuidesRef.current.add(segment);
+      lastAutoHintAtRef.current = Date.now();
       setActiveGuide(segment);
     }, delayMs);
+  }, []);
+
+  // Silent fire-and-forget /api/health warmup ping on app load so Cloud Run wakes before first voice turn
+  useEffect(() => {
+    if (typeof fetch === 'undefined') return;
+    fetch('/api/health', { method: 'GET', cache: 'no-store' }).catch(() => {
+      // Ignore offline/warmup errors silently
+    });
   }, []);
 
   // Show the initial Feed guide once when entering active play
@@ -581,21 +629,35 @@ export default function App() {
     }
   }, [gameState, showGuideOnce, dismissGuide]);
 
-  // === REUSABLE FLYING "+X COINS" POP ANIMATION ===
+  // === DAILY 3-STAR PLAY BOARD HELPER ===
+  const markDailyGoal = useCallback((goal: DailyGoalKey) => {
+    const todayKey = getTodayDateKey();
+    setSaveState((prev) => {
+      const res = markDailyPlayGoal(prev, goal, todayKey);
+      return res.newlyCompletedGoal ? res.state : prev;
+    });
+  }, []);
+
+  // === REUSABLE FLYING "+X COINS" POP ANIMATION (WITH SENSIBLE COOLDOWN THROTTLING) ===
   const awardCoins = useCallback(
     (
       amount: number,
       originX?: number,
       originY?: number,
-      skipStateIncrement = false
+      skipStateIncrement = false,
+      bucket?: CoinEarnBucket
     ) => {
       if (amount <= 0) return;
+      const effectiveAmount = bucket
+        ? coinThrottlerRef.current.claimCoins(bucket, amount, Date.now())
+        : amount;
+      if (effectiveAmount <= 0) return;
       soundFx.playCoin();
 
       if (!skipStateIncrement) {
         setSaveState((prev) => ({
           ...prev,
-          coins: prev.coins + amount,
+          coins: prev.coins + effectiveAmount,
           totalInteractions: prev.totalInteractions + 1,
         }));
       }
@@ -742,6 +804,7 @@ export default function App() {
       pcmStreamPlayer.stop();
 
       const turnToken = ++speechTurnTokenRef.current;
+      pendingSpeechRemainderRef.current = null;
       lastPetReplyAtRef.current = Date.now();
       setSpeechText(cleaned);
 
@@ -760,6 +823,7 @@ export default function App() {
         return;
       }
 
+      setIsThinking(false);
       isPipSpeakingRef.current = true;
       setIsSpeaking(true);
       setVoiceStatus('talking');
@@ -774,6 +838,7 @@ export default function App() {
       const finishSpeaking = () => {
         if (finished || turnToken !== speechTurnTokenRef.current) return;
         finished = true;
+        pendingSpeechRemainderRef.current = null;
         if (speechWatchdogRef.current !== null) {
           window.clearTimeout(speechWatchdogRef.current);
           speechWatchdogRef.current = null;
@@ -803,7 +868,11 @@ export default function App() {
         }
       };
 
-      const speakWithBrowserSynthesis = () => {
+      const speakBrowserUtterance = (
+        textToSpeak: string,
+        utteranceEmotion: SpeechMood | PetEmotion,
+        onDone: () => void
+      ) => {
         if (
           finished ||
           turnToken !== speechTurnTokenRef.current ||
@@ -814,6 +883,17 @@ export default function App() {
           return;
         }
 
+        let utteranceSettled = false;
+        const settleUtterance = () => {
+          if (utteranceSettled) return;
+          utteranceSettled = true;
+          if (speechWatchdogRef.current !== null) {
+            window.clearTimeout(speechWatchdogRef.current);
+            speechWatchdogRef.current = null;
+          }
+          onDone();
+        };
+
         try {
           const availableVoices =
             cachedVoicesRef.current.length > 0
@@ -821,12 +901,15 @@ export default function App() {
               : window.speechSynthesis.getVoices();
           const bestVoice = selectBestWarmEnglishVoice(availableVoices);
 
+          if (speechWatchdogRef.current !== null) {
+            window.clearTimeout(speechWatchdogRef.current);
+          }
           speechWatchdogRef.current = window.setTimeout(
-            finishSpeaking,
-            estimateSpeechWatchdogMs(cleaned)
+            settleUtterance,
+            estimateSpeechWatchdogMs(textToSpeak)
           );
 
-          const utterance = new SpeechSynthesisUtterance(cleaned);
+          const utterance = new SpeechSynthesisUtterance(textToSpeak);
           if (bestVoice) {
             try {
               utterance.voice = bestVoice;
@@ -843,7 +926,7 @@ export default function App() {
             saveStateRef.current.activePetId
           );
           const prosody = computeExpressiveProsody(
-            nextEmotion,
+            utteranceEmotion,
             Math.random,
             voiceProfile
           );
@@ -854,13 +937,31 @@ export default function App() {
             Math.min(1, saveStateRef.current.maxVolumeCap)
           );
 
-          utterance.onend = finishSpeaking;
-          utterance.onerror = finishSpeaking;
+          utterance.onend = settleUtterance;
+          utterance.onerror = settleUtterance;
 
           window.speechSynthesis.speak(utterance);
         } catch {
-          finishSpeaking();
+          settleUtterance();
         }
+      };
+
+      const speakWithBrowserSynthesis = () => {
+        speakBrowserUtterance(cleaned, nextEmotion, () => {
+          if (finished || turnToken !== speechTurnTokenRef.current) return;
+          const queued = pendingSpeechRemainderRef.current;
+          if (
+            queued &&
+            queued.turnToken === turnToken &&
+            !mutedRef.current &&
+            gameStateRef.current === 'playing'
+          ) {
+            pendingSpeechRemainderRef.current = null;
+            speakBrowserUtterance(queued.text, queued.emotion, finishSpeaking);
+            return;
+          }
+          finishSpeaking();
+        });
       };
 
       // Optional Gemini TTS hook (server.ts /api/pet/tts) — only when Parent Controls set aiVoiceMode === 'gemini_tts' and online
@@ -960,63 +1061,6 @@ export default function App() {
     }
   }, []);
 
-  const startSmartGateIfEligible = useCallback(() => {
-    if (
-      smartGateDisabledRef.current ||
-      smartGateRunningRef.current ||
-      parrotEchoActiveRef.current ||
-      isPipSpeakingRef.current ||
-      mutedRef.current ||
-      gameStateRef.current !== 'playing' ||
-      showRenameRef.current ||
-      showShopRef.current ||
-      hatchingPetRef.current ||
-      showParentControlsRef.current ||
-      saveStateRef.current.aiBrainTier === 'off' ||
-      !isOnlineRef.current ||
-      !voiceMimic.isSupported()
-    ) {
-      return;
-    }
-    smartGateRunningRef.current = true;
-    void voiceMimic
-      .startListening(
-        {
-          mode: 'smart_gate',
-          petId: saveStateRef.current.activePetId,
-          onSpeechGateChange: (active) => {
-            speechGateActiveRef.current = active;
-            if (active) {
-              speechGateLastActiveAtRef.current = Date.now();
-            }
-          },
-          onNoiseRejected: () => {
-            speechGateActiveRef.current = false;
-          },
-          onError: () => {
-            smartGateDisabledRef.current = true;
-            smartGateRunningRef.current = false;
-            speechGateActiveRef.current = false;
-          },
-        },
-        { mode: 'smart_gate', petId: saveStateRef.current.activePetId }
-      )
-      .then((started) => {
-        if (!started) {
-          if (smartGateRunningRef.current) {
-            smartGateDisabledRef.current = true;
-          }
-          smartGateRunningRef.current = false;
-          speechGateActiveRef.current = false;
-        }
-      })
-      .catch(() => {
-        smartGateDisabledRef.current = true;
-        smartGateRunningRef.current = false;
-        speechGateActiveRef.current = false;
-      });
-  }, []);
-
   const invokeSmartAiOrFallback = useCallback(
     async (params: {
       event: SmartAiEvent;
@@ -1046,21 +1090,6 @@ export default function App() {
 
       const runLocalFallback = () => {
         const fb = params.localFallback();
-        if (params.event.kind === 'speech') {
-          const userLine = params.event.transcript?.trim();
-          const nextHist = [...smartAiHistoryRef.current];
-          if (userLine) {
-            nextHist.push({
-              role: 'evie',
-              text: userLine.slice(0, MAX_SMART_AI_HISTORY_CHARS),
-            });
-          }
-          nextHist.push({
-            role: 'pet',
-            text: fb.text.slice(0, MAX_SMART_AI_HISTORY_CHARS),
-          });
-          smartAiHistoryRef.current = nextHist.slice(-MAX_SMART_AI_HISTORY_TURNS);
-        }
         if (fb.cue) triggerCue(fb.cue, fb.emotion);
         speakPipLine(fb.text, fb.emotion);
       };
@@ -1090,6 +1119,11 @@ export default function App() {
       const turnController = new AbortController();
       smartAiAbortRef.current = turnController;
       const turnToken = ++smartAiTurnTokenRef.current;
+
+      // Pop up species-tailored comic thought bubble while Smart AI thinks
+      if (!isPipSpeakingRef.current) {
+        setIsThinking(true);
+      }
 
       const payload = buildCompactSmartAiPayload({
         aiBrainTier: decision.brainTier === 'flash' ? 'flash' : 'lite',
@@ -1137,15 +1171,90 @@ export default function App() {
       // Stream ALL Smart AI turns over SSE (/api/pet/voice-turn) so partial_text starts immediately
       // and time-to-first-word is minimized for both Free Browser Voice and Cartoon AI Voice.
       const requestStartedAt = performance.now();
-      const replyTimeout = window.setTimeout(() => {
+      let replyTimeout: number | null = window.setTimeout(() => {
+        replyTimeout = null;
         turnController.abort();
       }, SMART_AI_TIMEOUT_MS);
+      const clearReplyTimeout = () => {
+        if (replyTimeout !== null) {
+          window.clearTimeout(replyTimeout);
+          replyTimeout = null;
+        }
+      };
+
+      const AUDIO_WAIT_TIMEOUT_MS = 6000;
+      let audioWaitTimer: number | null = null;
+      const clearAudioWaitTimer = () => {
+        if (audioWaitTimer !== null) {
+          window.clearTimeout(audioWaitTimer);
+          audioWaitTimer = null;
+        }
+      };
 
       const replyBox: { value: PetStructuredReply | null } = { value: null };
       let streamedAudio = false;
+      let pcmStreamStarted = false;
       let audioFallbackHandled = false;
       let recordedFirstWordLatency = false;
       let earlySpokenSentence = '';
+      let earlySpeechTurnToken = -1;
+
+      const ensurePcmStreamStarted = () => {
+        if (pcmStreamStarted || mutedRef.current) return;
+        pcmStreamStarted = true;
+        pauseListeningImmediately();
+        stopSmartGate();
+        pcmStreamPlayer.beginStream({
+          onStart: () => {
+            setIsThinking(false);
+            isPipSpeakingRef.current = true;
+            setIsSpeaking(true);
+            setVoiceStatus('talking');
+          },
+          onEnd: () => {
+            lastPetReplyAtRef.current = Date.now();
+            isPipSpeakingRef.current = false;
+            setIsSpeaking(false);
+            if (
+              gameStateRef.current === 'playing' &&
+              !mutedRef.current &&
+              !voiceUnavailableRef.current &&
+              !parrotEchoActiveRef.current &&
+              !speechPausedForRetriesRef.current
+            ) {
+              scheduleResumeListening(RESUME_LISTENING_COOLDOWN_MS);
+            }
+          },
+        });
+      };
+
+      const armAudioWaitFallback = () => {
+        if (
+          !decision.includeVoice ||
+          streamedAudio ||
+          audioFallbackHandled ||
+          mutedRef.current ||
+          audioWaitTimer !== null
+        ) {
+          return;
+        }
+        audioWaitTimer = window.setTimeout(() => {
+          audioWaitTimer = null;
+          if (
+            turnToken !== smartAiTurnTokenRef.current ||
+            streamedAudio ||
+            audioFallbackHandled
+          ) {
+            return;
+          }
+          audioFallbackHandled = true;
+          pcmStreamPlayer.stop();
+          if (replyBox.value) {
+            speakPipLine(replyBox.value.replyText, replyBox.value.emotion);
+          }
+          turnController.abort();
+        }, AUDIO_WAIT_TIMEOUT_MS);
+      };
 
       try {
         const res = await fetch('/api/pet/voice-turn', {
@@ -1159,7 +1268,9 @@ export default function App() {
         });
 
         if (!res.ok || !res.body || !isOnlineRef.current) {
-          window.clearTimeout(replyTimeout);
+          clearReplyTimeout();
+          clearAudioWaitTimer();
+          setIsThinking(false);
           setLastApiStatus(isOnlineRef.current ? 'fallback' : 'offline');
           runLocalFallback();
           return;
@@ -1192,6 +1303,7 @@ export default function App() {
 
           if (currentEvent === 'partial_text') {
             if (turnToken !== smartAiTurnTokenRef.current) return;
+            clearReplyTimeout();
             const partialText =
               typeof parsed.text === 'string' ? parsed.text.trim() : '';
             const firstSentence =
@@ -1210,6 +1322,9 @@ export default function App() {
                 setLastApiLatencyMs(ms);
               }
             }
+            if (decision.includeVoice && firstSentence) {
+              armAudioWaitFallback();
+            }
             // Start speaking the first sentence immediately in Free Browser Voice mode
             if (
               !decision.includeVoice &&
@@ -1217,11 +1332,16 @@ export default function App() {
               !earlySpokenSentence &&
               !mutedRef.current
             ) {
+              setIsThinking(false);
               earlySpokenSentence = firstSentence;
               speakPipLine(firstSentence, 'happy');
+              earlySpeechTurnToken = speechTurnTokenRef.current;
             }
           } else if (currentEvent === 'reply') {
-            window.clearTimeout(replyTimeout);
+            clearReplyTimeout();
+            if (!decision.includeVoice || mutedRef.current) {
+              setIsThinking(false);
+            }
             const nextReply = validateStructuredReply(
               parsed,
               saveStateRef.current.meters
@@ -1237,7 +1357,7 @@ export default function App() {
             if (!decision.includeVoice) {
               if (earlySpokenSentence) {
                 applySmartReply(nextReply, true);
-                // Queue only the remaining second sentence (if any) without interrupting the first sentence
+                // Queue only the remaining second sentence (if any) with full onend/onerror + watchdog
                 const fullText = nextReply.replyText.trim();
                 const remainder = fullText
                   .slice(
@@ -1248,39 +1368,18 @@ export default function App() {
                       : fullText.length
                   )
                   .trim();
-                if (
-                  remainder &&
-                  !mutedRef.current &&
-                  typeof window !== 'undefined' &&
-                  'speechSynthesis' in window
-                ) {
-                  try {
-                    const utterance = new SpeechSynthesisUtterance(remainder);
-                    const voices =
-                      cachedVoicesRef.current.length > 0
-                        ? cachedVoicesRef.current
-                        : window.speechSynthesis.getVoices();
-                    const bestVoice = selectBestWarmEnglishVoice(voices);
-                    if (bestVoice) {
-                      utterance.voice = bestVoice;
-                      utterance.lang = bestVoice.lang || 'en-US';
-                    } else {
-                      utterance.lang = 'en-US';
-                    }
-                    const prosody = computeExpressiveProsody(
-                      nextReply.emotion,
-                      Math.random,
-                      getPetVoiceProfile(saveStateRef.current.activePetId)
-                    );
-                    utterance.pitch = prosody.pitch;
-                    utterance.rate = prosody.rate;
-                    utterance.volume = Math.max(
-                      0.2,
-                      Math.min(1, saveStateRef.current.maxVolumeCap)
-                    );
-                    window.speechSynthesis.speak(utterance);
-                  } catch {
-                    // Ignore browser speech queue issues
+                if (remainder && !mutedRef.current) {
+                  if (
+                    isPipSpeakingRef.current &&
+                    speechTurnTokenRef.current === earlySpeechTurnToken
+                  ) {
+                    pendingSpeechRemainderRef.current = {
+                      text: remainder,
+                      emotion: nextReply.emotion,
+                      turnToken: earlySpeechTurnToken,
+                    };
+                  } else {
+                    speakPipLine(remainder, nextReply.emotion);
                   }
                 }
               } else {
@@ -1291,38 +1390,23 @@ export default function App() {
             }
 
             applySmartReply(nextReply, true);
-            if (!mutedRef.current) {
-              pauseListeningImmediately();
-              stopSmartGate();
-              pcmStreamPlayer.beginStream({
-                onStart: () => {
-                  isPipSpeakingRef.current = true;
-                  setIsSpeaking(true);
-                  setVoiceStatus('talking');
-                },
-                onEnd: () => {
-                  lastPetReplyAtRef.current = Date.now();
-                  isPipSpeakingRef.current = false;
-                  setIsSpeaking(false);
-                  if (
-                    gameStateRef.current === 'playing' &&
-                    !mutedRef.current &&
-                    !voiceUnavailableRef.current &&
-                    !parrotEchoActiveRef.current
-                  ) {
-                    scheduleResumeListening(RESUME_LISTENING_COOLDOWN_MS);
-                  }
-                },
-              });
+            if (!mutedRef.current && !audioFallbackHandled) {
+              ensurePcmStreamStarted();
+              armAudioWaitFallback();
             }
           } else if (
             currentEvent === 'audio' &&
             typeof parsed.pcmBase64 === 'string' &&
-            !mutedRef.current
+            !mutedRef.current &&
+            !audioFallbackHandled
           ) {
+            clearReplyTimeout();
+            clearAudioWaitTimer();
+            ensurePcmStreamStarted();
             streamedAudio = true;
             pcmStreamPlayer.pushBase64Pcm(parsed.pcmBase64);
           } else if (currentEvent === 'audio_fallback') {
+            clearAudioWaitTimer();
             pcmStreamPlayer.stop();
             if (replyBox.value && !audioFallbackHandled) {
               audioFallbackHandled = true;
@@ -1346,7 +1430,8 @@ export default function App() {
           }
         }
 
-        window.clearTimeout(replyTimeout);
+        clearReplyTimeout();
+        clearAudioWaitTimer();
         const finalReply = replyBox.value;
         if (!finalReply) {
           setLastApiStatus(isOnlineRef.current ? 'fallback' : 'offline');
@@ -1368,15 +1453,18 @@ export default function App() {
           }
         }
       } catch {
-        window.clearTimeout(replyTimeout);
+        clearReplyTimeout();
+        clearAudioWaitTimer();
+        setIsThinking(false);
         pcmStreamPlayer.stop();
         if (turnToken !== smartAiTurnTokenRef.current) return;
-        setLastApiStatus(isOnlineRef.current ? 'fallback' : 'offline');
         if (replyBox.value) {
           if (!audioFallbackHandled) {
+            audioFallbackHandled = true;
             speakPipLine(replyBox.value.replyText, replyBox.value.emotion);
           }
         } else if (!earlySpokenSentence) {
+          setLastApiStatus(isOnlineRef.current ? 'fallback' : 'offline');
           runLocalFallback();
         }
       }
@@ -1431,7 +1519,8 @@ export default function App() {
       }));
 
       const center = getPipScreenCenter();
-      awardCoins(2, center.x, center.y - 30);
+      awardCoins(3, center.x, center.y - 30, false, 'voice_chat');
+      markDailyGoal('chat');
 
       void invokeSmartAiOrFallback({
         event: {
@@ -1449,6 +1538,7 @@ export default function App() {
       pauseListeningImmediately,
       stopSmartGate,
       awardCoins,
+      markDailyGoal,
       invokeSmartAiOrFallback,
     ]
   );
@@ -1487,7 +1577,6 @@ export default function App() {
         if (!isPipSpeakingRef.current && !parrotEchoActiveRef.current) {
           setVoiceStatus('listening');
           setVoiceNotice(null);
-          startSmartGateIfEligible();
         }
       };
 
@@ -1515,7 +1604,7 @@ export default function App() {
         lastSpeechErrorRef.current = null;
         speechPausedForRetriesRef.current = false;
 
-        // Append consecutive finalized segments with a single space during the 1300ms debounce
+        // Append consecutive finalized segments with a single space during the 650ms debounce
         if (finalChunk) {
           pendingTranscriptRef.current = pendingTranscriptRef.current
             ? `${pendingTranscriptRef.current} ${finalChunk}`
@@ -1612,7 +1701,6 @@ export default function App() {
     handleSettledUserSpeech,
     pauseListeningImmediately,
     scheduleResumeListening,
-    startSmartGateIfEligible,
   ]);
 
   startHandsFreeListeningRef.current = startHandsFreeListening;
@@ -1977,6 +2065,7 @@ export default function App() {
 
   const stopAllVoiceAndAudio = useCallback(() => {
     speechTurnTokenRef.current += 1;
+    smartAiTurnTokenRef.current += 1;
     clearVoiceTimers();
     stopParrotEcho(false);
     stopSmartGate();
@@ -1992,10 +2081,13 @@ export default function App() {
       serverTtsAbortRef.current.abort();
       serverTtsAbortRef.current = null;
     }
+    pendingSpeechRemainderRef.current = null;
     pcmStreamPlayer.stop();
     soundFx.stopWaterLoop();
+    soundFx.stopDanceMarimbaLoop();
     isPipSpeakingRef.current = false;
     setIsSpeaking(false);
+    setIsThinking(false);
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       try {
         window.speechSynthesis.cancel();
@@ -2004,6 +2096,95 @@ export default function App() {
       }
     }
   }, [clearVoiceTimers, pauseListeningImmediately, stopParrotEcho, stopSmartGate]);
+
+  // Tap-to-Interrupt (explicit tap ONLY — never auto-voice barge-in so tablet speaker echo never cuts off pet)
+  const playDebouncedListenChime = useCallback(() => {
+    if (mutedRef.current) return;
+    const now = Date.now();
+    if (now - lastListenChimeAtRef.current < 1600) return;
+    lastListenChimeAtRef.current = now;
+    soundFx.playListenChime();
+  }, []);
+
+  const interruptSpeechAndListen = useCallback(() => {
+    soundFx.unlock();
+    speechTurnTokenRef.current += 1;
+    smartAiTurnTokenRef.current += 1;
+    clearVoiceTimers();
+    pendingSpeechRemainderRef.current = null;
+    if (smartAiAbortRef.current) {
+      smartAiAbortRef.current.abort();
+      smartAiAbortRef.current = null;
+    }
+    if (serverTtsAbortRef.current) {
+      serverTtsAbortRef.current.abort();
+      serverTtsAbortRef.current = null;
+    }
+    pcmStreamPlayer.stop();
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // Ignore
+      }
+    }
+    if (parrotEchoActiveRef.current) {
+      stopParrotEcho(false);
+    }
+    isPipSpeakingRef.current = false;
+    setIsSpeaking(false);
+    setIsThinking(false);
+    triggerCue('wave', 'happy');
+
+    if (mutedRef.current) {
+      setVoiceStatus('muted');
+      return;
+    }
+
+    playDebouncedListenChime();
+    setSpeechText(`I'm listening! Tell ${saveStateRef.current.petName} anything!`);
+    if (!voiceUnavailableRef.current) {
+      transientSpeechRetriesRef.current = 0;
+      lastSpeechErrorRef.current = null;
+      speechPausedForRetriesRef.current = false;
+      setVoiceStatus('listening');
+      setVoiceNotice(null);
+      startHandsFreeListeningRef.current();
+    }
+  }, [clearVoiceTimers, playDebouncedListenChime, stopParrotEcho, triggerCue]);
+
+  const handleTapVoiceStatus = useCallback(() => {
+    soundFx.unlock();
+    if (isPipSpeakingRef.current || isThinking) {
+      interruptSpeechAndListen();
+      return;
+    }
+    if (mutedRef.current) {
+      setMuted(false);
+      mutedRef.current = false;
+      soundFx.setMuted(false);
+      playDebouncedListenChime();
+      if (!voiceUnavailableRef.current) {
+        transientSpeechRetriesRef.current = 0;
+        speechPausedForRetriesRef.current = false;
+        setVoiceStatus('listening');
+        setVoiceNotice(null);
+        startHandsFreeListeningRef.current();
+      } else {
+        setVoiceStatus('unavailable');
+      }
+      return;
+    }
+    playDebouncedListenChime();
+    triggerCue('wave', 'happy');
+    if (!voiceUnavailableRef.current) {
+      transientSpeechRetriesRef.current = 0;
+      speechPausedForRetriesRef.current = false;
+      setVoiceStatus('listening');
+      setVoiceNotice(null);
+      startHandsFreeListeningRef.current();
+    }
+  }, [interruptSpeechAndListen, isThinking, playDebouncedListenChime, triggerCue]);
 
   // Keep hands-free listening synced with playing/muted/rename/shop/hatching/parent-controls state
   useEffect(() => {
@@ -2185,7 +2366,6 @@ export default function App() {
     soundFx.unlock();
     soundFx.playCelebrate();
     voiceUnavailableRef.current = !getSpeechRecognitionCtor();
-    smartGateDisabledRef.current = false;
     transientSpeechRetriesRef.current = 0;
     lastSpeechErrorRef.current = null;
     speechPausedForRetriesRef.current = false;
@@ -2454,8 +2634,11 @@ export default function App() {
       awardCoins(
         isFavSnack ? CARE_COIN_REWARDS.feedFavorite : CARE_COIN_REWARDS.feed,
         x,
-        y
+        y,
+        false,
+        'feed'
       );
+      markDailyGoal('feed');
       if (isFavSnack) {
         void invokeSmartAiOrFallback({
           event: { kind: 'favorite_snack', actionLabel: snack.name },
@@ -2543,6 +2726,7 @@ export default function App() {
       clearActiveNudge,
       triggerCue,
       awardCoins,
+      markDailyGoal,
       speakPipLine,
       invokeSmartAiOrFallback,
     ]
@@ -2766,7 +2950,7 @@ export default function App() {
       }));
       const cx = e.clientX > 0 ? e.clientX : bubble.x;
       const cy = e.clientY > 0 ? e.clientY : bubble.y;
-      awardCoins(2, cx, cy);
+      awardCoins(2, cx, cy, false, 'bath_bubble');
       setSpeechText('Pop-pop-pop! Rainbow magic bubbles!');
     },
     [triggerCue, awardCoins]
@@ -2783,7 +2967,7 @@ export default function App() {
           happiness: Math.min(100, prev.meters.happiness + 6),
         },
       }));
-      awardCoins(3, x, y);
+      awardCoins(3, x, y, false, 'bath_duck');
       setSpeechText('Quack-squeak! Splashy-dashy rubber duck bubbles!');
     },
     [triggerCue, awardCoins]
@@ -2810,7 +2994,7 @@ export default function App() {
         },
       }));
 
-      awardCoins(reaction.coins, clientX, clientY);
+      awardCoins(reaction.coins, clientX, clientY, false, 'tickle');
 
       const nextCount = tickleProgress + 1;
       if (nextCount >= 5) {
@@ -2824,7 +3008,9 @@ export default function App() {
         awardCoins(
           CARE_COIN_REWARDS.tickleCombo,
           clientX,
-          Math.max(96, clientY - 40)
+          Math.max(96, clientY - 40),
+          false,
+          'tickle_combo'
         );
         speakPipLine(getTickleComboLine(comboIdx), 'celebrate');
       } else {
@@ -2843,7 +3029,8 @@ export default function App() {
   const handleShapeMatch = useCallback(
     (shapeLabel: string, completedSet: boolean, x: number, y: number) => {
       dismissGuide();
-      awardCoins(5, x, y);
+      markDailyGoal('play');
+      awardCoins(5, x, y, false, 'shape_match');
       setSaveState((prev) => ({
         ...prev,
         meters: {
@@ -2884,6 +3071,7 @@ export default function App() {
         return;
       }
       dismissGuide();
+      markDailyGoal('play');
       setSaveState((prev) => ({
         ...prev,
         meters: {
@@ -3169,6 +3357,7 @@ export default function App() {
     (pad: DancePadId, x: number, y: number) => {
       soundFx.unlock();
       dismissGuide();
+      markDailyGoal('play');
       soundFx.playDancePad(pad);
       const reaction = getDancePartyReaction(pad);
       celebrationUntilRef.current = Date.now() + 2000;
@@ -3182,11 +3371,336 @@ export default function App() {
       }));
 
       triggerCue(reaction.cue, reaction.emotion);
-      awardCoins(CARE_COIN_REWARDS.dance, x, y);
+      awardCoins(CARE_COIN_REWARDS.dance, x, y, false, 'dance_pad');
       speakPipLine(reaction.spoken, reaction.emotion);
     },
-    [dismissGuide, triggerCue, awardCoins, speakPipLine]
+    [dismissGuide, markDailyGoal, triggerCue, awardCoins, speakPipLine]
   );
+
+  // === MASTER PHASE 2: DANCE PARTY MARIMBA BEAT LOOP & BEAT SPARKLES ===
+  const isDancePartyActive =
+    gameState === 'playing' &&
+    activeMode === 'play' &&
+    playSubMode === 'dance' &&
+    !bedtimeMode &&
+    !muted &&
+    !showShop &&
+    !showParentControls &&
+    !showRename &&
+    !hatchingPet;
+
+  useEffect(() => {
+    if (!isDancePartyActive) {
+      soundFx.stopDanceMarimbaLoop();
+      return;
+    }
+    soundFx.unlock();
+    soundFx.startDanceMarimbaLoop((beat) => {
+      setDanceBeatStep(beat);
+    });
+    return () => {
+      soundFx.stopDanceMarimbaLoop();
+    };
+  }, [isDancePartyActive]);
+
+  const handleTapBeatSparkle = useCallback(
+    (x: number, y: number, beatIndex: number) => {
+      soundFx.unlock();
+      dismissGuide();
+      markDailyGoal('play');
+      soundFx.playBeatSparkle(beatIndex);
+      setSaveState((prev) => ({
+        ...prev,
+        meters: {
+          ...prev.meters,
+          happiness: Math.min(100, prev.meters.happiness + 5),
+        },
+      }));
+      const cue: CompanionCue =
+        beatIndex === 0
+          ? 'dance_twirl'
+          : beatIndex === 1
+            ? 'dance_hop'
+            : 'rainbow_celebrate';
+      triggerCue(cue, 'excited');
+      awardCoins(4, x, y, false, 'dance_sparkle');
+      setSpeechText('Bop-bop sparkle beat! Dance party yay!');
+    },
+    [awardCoins, dismissGuide, markDailyGoal, triggerCue]
+  );
+
+  // === MASTER PHASE 2: INTERACTIVE OWNED SHOP TOYS IN ROOM ===
+  const handleShopToyTap = useCallback(
+    (toyId: FunUpgradeId, cx: number, cy: number) => {
+      soundFx.unlock();
+      dismissGuide();
+      visitedHotspotsRef.current.add(`toy-${toyId}`);
+      markDailyGoal('play');
+
+      let line = 'Yay! Playful sparkly toy!';
+      let cue: CompanionCue = 'jump_happy';
+      let emotionNext: PetEmotion = 'excited';
+
+      if (toyId === 'giggle_maracas') {
+        soundFx.playMaracaRattle();
+        cue = 'dance_hop';
+        emotionNext = 'silly';
+        line = 'Chicka-shake! Giggle Maracas dance party!';
+      } else if (toyId === 'squeaky_duck_toy') {
+        soundFx.playDuckQuack();
+        cue = 'giggle';
+        emotionNext = 'silly';
+        line = 'Squeak-quack! Silly Rubber Duckie hops!';
+      } else if (toyId === 'sparkle_treats') {
+        soundFx.playSparkleChime();
+        cue = 'eat';
+        emotionNext = 'happy';
+        line = 'Crunch-sparkle! Starry treats taste magical!';
+      } else if (toyId === 'disco_wand') {
+        soundFx.playPop(1.26);
+        soundFx.playSparkleChime();
+        cue = 'dance_twirl';
+        emotionNext = 'excited';
+        line = 'Twirl-sparkle! Disco Bubble Wand shimmer!';
+      } else if (toyId === 'rainbow_trail') {
+        soundFx.playRainbowTreatSfx();
+        cue = 'rainbow_celebrate';
+        emotionNext = 'excited';
+        line = 'Whoosh! Rainbow Ribbons swirl everywhere!';
+      } else if (toyId === 'bubble_machine') {
+        soundFx.playPop(1.08);
+        window.setTimeout(() => soundFx.playPop(1.36), 110);
+        cue = 'jump_happy';
+        emotionNext = 'excited';
+        line = 'Pop-pop-pop! Magic Bubble Machine party!';
+      }
+
+      setSaveState((prev) => ({
+        ...prev,
+        meters: {
+          ...prev.meters,
+          happiness: Math.min(100, prev.meters.happiness + 6),
+        },
+      }));
+      triggerCue(cue, emotionNext);
+      setSpeechText(line);
+      awardCoins(4, cx, cy, false, 'shop_toy');
+    },
+    [awardCoins, dismissGuide, markDailyGoal, triggerCue]
+  );
+
+  // === MASTER PHASE 2: 4 ZERO-API TODDLER MINI-EVENTS ===
+  const handleClaimDailyChest = useCallback(
+    (cx: number, cy: number) => {
+      soundFx.unlock();
+      const todayKey = getTodayDateKey();
+      const res = claimDailyPlayBoardChest(saveStateRef.current, todayKey);
+      if (!res.claimed) return;
+      saveStateRef.current = res.state;
+      setSaveState(res.state);
+      soundFx.playChestFanfare();
+      celebrationUntilRef.current = Date.now() + 2600;
+      triggerCue('rainbow_celebrate', 'excited');
+      awardCoins(res.coinsAwarded, cx, cy, true);
+      speakPipLine(
+        `Three sparkly stars! Yay! You opened the ${DAILY_BOARD_CHEST_REWARD} coin treasure chest!`,
+        'celebrate'
+      );
+    },
+    [awardCoins, speakPipLine, triggerCue]
+  );
+
+  const handleTapPeekaboo = useCallback(
+    (cx: number, cy: number) => {
+      soundFx.unlock();
+      setActiveMiniEvent(null);
+      lastMiniEventEndedAtRef.current = Date.now();
+      markDailyGoal('play');
+      soundFx.playPeekabooPop();
+      celebrationUntilRef.current = Date.now() + 2200;
+      triggerCue('jump_happy', 'excited');
+      awardCoins(PEEKABOO_COIN_REWARD, cx, cy);
+      speakPipLine('Peek-a-boo! You found me! Hee-hee!', 'giggle');
+    },
+    [awardCoins, markDailyGoal, speakPipLine, triggerCue]
+  );
+
+  const handleTapRainbowTreat = useCallback(
+    (cx: number, cy: number) => {
+      soundFx.unlock();
+      setActiveMiniEvent(null);
+      lastMiniEventEndedAtRef.current = Date.now();
+      markDailyGoal('feed');
+      soundFx.playRainbowTreatSfx();
+      celebrationUntilRef.current = Date.now() + 2400;
+      setSaveState((prev) => ({
+        ...prev,
+        meters: {
+          ...prev.meters,
+          hunger: Math.min(100, prev.meters.hunger + 18),
+          happiness: Math.min(100, prev.meters.happiness + 16),
+        },
+      }));
+      triggerCue('rainbow_celebrate', 'excited');
+      awardCoins(RAINBOW_TREAT_COIN_REWARD, cx, cy);
+      speakPipLine('Whoa! Mystery Rainbow Treat! Sparkly yum-yum!', 'celebrate');
+    },
+    [awardCoins, markDailyGoal, speakPipLine, triggerCue]
+  );
+
+  const handleTapPlaydateWave = useCallback(
+    (visitorPetId: PetId, cx: number, cy: number) => {
+      soundFx.unlock();
+      setActiveMiniEvent(null);
+      lastMiniEventEndedAtRef.current = Date.now();
+      markDailyGoal('play');
+      soundFx.playSparkleChime();
+      celebrationUntilRef.current = Date.now() + 2200;
+      const visitorName =
+        MYSTERY_PET_CATALOG.find((p) => p.id === visitorPetId)?.name ?? 'Bestie';
+      setSaveState((prev) => ({
+        ...prev,
+        meters: {
+          ...prev.meters,
+          happiness: Math.min(100, prev.meters.happiness + 12),
+        },
+      }));
+      triggerCue('wave', 'excited');
+      awardCoins(PLAYDATE_WAVE_COIN_REWARD, cx, cy);
+      speakPipLine(`Hi ${visitorName}! Wave-wave bestie!`, 'happy');
+    },
+    [awardCoins, markDailyGoal, speakPipLine, triggerCue]
+  );
+
+  // Gentle periodic mini-event spawner (zero API cost, respects modals/bedtime/cleanup)
+  useEffect(() => {
+    if (
+      gameState !== 'playing' ||
+      bedtimeMode ||
+      showShop ||
+      showParentControls ||
+      showRename ||
+      Boolean(hatchingPet)
+    ) {
+      return;
+    }
+
+    const interval = window.setInterval(() => {
+      if (isPipSpeakingRef.current || isDraggingRef.current) return;
+      if (activeMode === 'play' && playSubMode === 'cleanup') return;
+      const now = Date.now();
+      setActiveMiniEvent((curr) => {
+        if (curr) {
+          if (now >= curr.expiresAtMs) {
+            lastMiniEventEndedAtRef.current = now;
+            return null;
+          }
+          return curr;
+        }
+        const spawned = maybeSpawnMiniEvent({
+          nowMs: now,
+          lastEventEndedAtMs: lastMiniEventEndedAtRef.current,
+          activeEvent: null,
+          bedtimeMode: bedtimeModeRef.current,
+          isModalOpen: false,
+          isHatching: false,
+          activePetId: saveStateRef.current.activePetId,
+          lastEventKind: lastMiniEventKindRef.current,
+        });
+        if (spawned) {
+          lastMiniEventKindRef.current = spawned.kind;
+          return spawned;
+        }
+        return null;
+      });
+    }, 6000);
+
+    return () => window.clearInterval(interval);
+  }, [
+    activeMode,
+    bedtimeMode,
+    gameState,
+    hatchingPet,
+    playSubMode,
+    showParentControls,
+    showRename,
+    showShop,
+  ]);
+
+  // Auto-expire any active mini-event cleanly after MINI_EVENT_DURATION_MS
+  useEffect(() => {
+    if (!activeMiniEvent) return;
+    const remaining = Math.max(1000, activeMiniEvent.expiresAtMs - Date.now());
+    const timer = window.setTimeout(() => {
+      lastMiniEventEndedAtRef.current = Date.now();
+      setActiveMiniEvent(null);
+    }, Math.min(remaining, MINI_EVENT_DURATION_MS));
+    return () => window.clearTimeout(timer);
+  }, [activeMiniEvent]);
+
+  // Gentle unvisited room hotspot glowing outline & dotted guide (strictly gated by careNudgeFrequency)
+  useEffect(() => {
+    if (
+      gameState !== 'playing' ||
+      bedtimeMode ||
+      showShop ||
+      showParentControls ||
+      showRename ||
+      Boolean(hatchingPet) ||
+      activeGuide !== null
+    ) {
+      return;
+    }
+
+    const timer = window.setInterval(() => {
+      const freq = saveStateRef.current.careNudgeFrequency;
+      if (freq === 'off') return;
+      if (isPipSpeakingRef.current || isDraggingRef.current) return;
+      if (activeMode === 'play' && playSubMode === 'cleanup') return;
+
+      const now = Date.now();
+      if (!shouldAllowAutoHintGuide(freq, now, lastAutoHintAtRef.current)) {
+        return;
+      }
+
+      const themeLandmarkId = getRoomThemePackVisual(
+        saveStateRef.current.activeRoomTheme
+      ).landmark.id;
+      const candidates = [
+        themeLandmarkId,
+        ...saveStateRef.current.unlockedTrails.map((id) => `toy-${id}`),
+      ];
+      const nextId = getNextUnvisitedHotspot(
+        candidates,
+        visitedHotspotsRef.current
+      );
+      if (!nextId) return;
+
+      // Only trigger if element exists in DOM right now
+      if (
+        typeof document !== 'undefined' &&
+        !document.querySelector(`[data-hotspot-id="${nextId}"]`)
+      ) {
+        return;
+      }
+
+      lastAutoHintAtRef.current = now;
+      setHighlightedHotspotId(nextId);
+      setActiveGuide('room_hotspot');
+    }, 9000);
+
+    return () => window.clearInterval(timer);
+  }, [
+    activeGuide,
+    activeMode,
+    bedtimeMode,
+    gameState,
+    hatchingPet,
+    playSubMode,
+    showParentControls,
+    showRename,
+    showShop,
+  ]);
 
   // === PHASE 5 & STAGE 4: MYSTERY ANIMAL SHOP & NURSERY HATCHING HANDLERS ===
   const handleUnlockPet = useCallback(
@@ -3614,7 +4128,6 @@ export default function App() {
     setWandBubbles([]);
     const fresh = createInitialSaveState();
     const now = Date.now();
-    smartGateDisabledRef.current = false;
     lastFedAtRef.current = now;
     lastBathedAtRef.current = now;
     lastNudgeAtRef.current = 0;
@@ -3655,6 +4168,41 @@ export default function App() {
 
   return (
     <main
+      onPointerDownCapture={(e) => {
+        if (
+          !speechPausedForRetriesRef.current ||
+          gameStateRef.current !== 'playing' ||
+          mutedRef.current ||
+          voiceUnavailableRef.current ||
+          isPipSpeakingRef.current ||
+          parrotEchoActiveRef.current
+        ) {
+          return;
+        }
+        const targets = document.querySelectorAll(
+          '[data-testid="voice-status-indicator"], [data-testid="pet-speech-bubble"]'
+        );
+        const pad = 16;
+        for (const el of targets) {
+          const rect = el.getBoundingClientRect();
+          if (
+            rect.width > 0 &&
+            rect.height > 0 &&
+            e.clientX >= rect.left - pad &&
+            e.clientX <= rect.right + pad &&
+            e.clientY >= rect.top - pad &&
+            e.clientY <= rect.bottom + pad
+          ) {
+            speechPausedForRetriesRef.current = false;
+            transientSpeechRetriesRef.current = 0;
+            lastSpeechErrorRef.current = null;
+            setVoiceStatus('listening');
+            setVoiceNotice(null);
+            startHandsFreeListeningRef.current();
+            break;
+          }
+        }
+      }}
       onContextMenu={(e) => {
         if (gameState === 'playing') e.preventDefault();
       }}
@@ -3669,12 +4217,21 @@ export default function App() {
         waterOn={activeMode === 'bath' && waterOn}
         starGlowActive={starGlowActive}
         interactive={gameState === 'playing' && !hatchingPet}
+        unlockedFunIds={saveState.unlockedTrails}
+        highlightedHotspotId={highlightedHotspotId}
         onToggleBedtime={handleToggleBedtime}
         onToggleWater={handleToggleWater}
+        onShopToyTap={handleShopToyTap}
         onPropReact={(message, cue) => {
           dismissGuide();
+          const landmarkId = getRoomThemePackVisual(
+            saveStateRef.current.activeRoomTheme
+          ).landmark.id;
+          visitedHotspotsRef.current.add(landmarkId);
           setSpeechText(message);
           if (cue) triggerCue(cue, 'happy');
+          const center = getPipScreenCenter();
+          awardCoins(3, center.x, center.y - 36, false, 'room_landmark');
           const propKey = `${room}:${message.slice(0, 32)}`;
           const isRepeat = seenFirstPropRef.current.has(propKey);
           if (!isRepeat) {
@@ -3710,6 +4267,10 @@ export default function App() {
             animationCue={animationCue}
             cueToken={cueToken}
             isSpeaking={isSpeaking}
+            isThinking={isThinking && !isSpeaking}
+            isDanceParty={isDancePartyActive}
+            danceBeatStep={danceBeatStep}
+            isHidingPeekaboo={activeMiniEvent?.kind === 'peekaboo'}
             mouthAmplitudeRef={mouthAmplitudeRef}
             isNapping={false}
             bedtimeMode={bedtimeMode}
@@ -3729,8 +4290,31 @@ export default function App() {
             waterOn={activeMode === 'bath' && waterOn}
             onTickleSpot={handleTickleSpot}
             onTapPlayedToy={handleTapPlayedToy}
+            onTapToInterrupt={interruptSpeechAndListen}
           />
         </div>
+      )}
+
+      {/* MASTER PHASE 2: 4 ZERO-API MINI-EVENTS (Daily 3-Star Board, Peek-a-Boo, Rainbow Treat, Playdate Wave-In) */}
+      {gameState === 'playing' && !hatchingPet && (
+        <MiniEventsLayer
+          dailyBoard={resolveDailyPlayBoard(
+            saveState.dailyPlayBoard,
+            getTodayDateKey()
+          )}
+          activeMiniEvent={activeMiniEvent}
+          bedtimeMode={bedtimeMode}
+          hideOverlays={
+            showShop ||
+            showParentControls ||
+            showRename ||
+            (activeMode === 'play' && playSubMode === 'cleanup')
+          }
+          onClaimDailyChest={handleClaimDailyChest}
+          onTapPeekaboo={handleTapPeekaboo}
+          onTapRainbowTreat={handleTapRainbowTreat}
+          onTapPlaydateWave={handleTapPlaydateWave}
+        />
       )}
 
       {/* TAP-THE-BED DAY/NIGHT INTERACTIVE HIT-ZONE (Daytime Living & Kitchen Rooms, hidden during Clean-Up or Hatching) */}
@@ -3860,6 +4444,11 @@ export default function App() {
         <EnchantedGuideLine
           segment={activeGuide}
           cravedSnackId={cravedSnack?.id ?? null}
+          hotspotSelector={
+            highlightedHotspotId
+              ? `[data-hotspot-id="${highlightedHotspotId}"]`
+              : null
+          }
           onAutoFadeComplete={() => {
             dismissGuide();
             if (activeNudgeRef.current !== 'hungry') {
@@ -3918,7 +4507,15 @@ export default function App() {
           }
           muted={muted}
           speechText={speechText}
-          voiceStatus={voiceStatus}
+          voiceStatus={
+            muted
+              ? 'muted'
+              : isSpeaking
+                ? 'talking'
+                : isThinking
+                  ? 'thinking'
+                  : voiceStatus
+          }
           voiceNotice={voiceNotice}
           parrotEchoState={parrotEchoState}
           parrotEchoLevel={parrotEchoLevel}
@@ -3928,6 +4525,7 @@ export default function App() {
           petAnchoredCorner={stageClearance.anchoredCorner}
           fullscreenLockEnabled={saveState.fullscreenLockEnabled}
           onSelectMode={handleSelectMode}
+          onTapVoiceStatus={handleTapVoiceStatus}
           onToggleParrotEcho={handleToggleParrotEcho}
           onReplayParrotEcho={handleReplayParrotEcho}
           onToggleMute={() => {
@@ -4010,6 +4608,8 @@ export default function App() {
               onAccessoryHoverChange={setIsAccessoryHovering}
               onAccessoryDrop={handleAccessoryDrop}
               onDancePad={handleDancePad}
+              danceBeatStep={danceBeatStep}
+              onTapBeatSparkle={handleTapBeatSparkle}
               playSubMode={playSubMode}
               onPlayTabChange={handlePlayTabChange}
               onUserInteract={dismissGuide}

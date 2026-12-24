@@ -1,5 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
-import type { RoomScene } from '../game/petEngine';
+import {
+  FUN_SHOP_CATALOG,
+  type FunUpgradeId,
+  type RoomScene,
+} from '../game/petEngine';
 import type { CompanionCue } from '../game/localCompanion';
 import { soundFx } from '../game/soundFx';
 import {
@@ -22,13 +26,16 @@ export interface InteractiveRoomBackdropProps {
   room: RoomScene;
   petId: string;
   activeRoomTheme?: string;
+  unlockedFunIds?: readonly string[];
+  highlightedHotspotId?: string | null;
   bedtimeMode: boolean;
   waterOn?: boolean;
   starGlowActive?: boolean;
   interactive?: boolean;
   onToggleBedtime?: () => void;
   onToggleWater?: () => void;
-  onPropReact?: (message: string, cue?: CompanionCue) => void;
+  onPropReact?: (message: string, cue?: CompanionCue, hotspotId?: string) => void;
+  onShopToyTap?: (toyId: FunUpgradeId, clientX: number, clientY: number) => void;
 }
 
 const WEBP_ROOM_IMAGES: Partial<Record<RoomScene, string>> = {
@@ -232,9 +239,12 @@ export const InteractiveRoomBackdrop: React.FC<InteractiveRoomBackdropProps> = (
   waterOn = false,
   starGlowActive = false,
   interactive = true,
+  unlockedFunIds = [],
+  highlightedHotspotId = null,
   onToggleBedtime,
   onToggleWater,
   onPropReact,
+  onShopToyTap,
 }) => {
   const { section, overlay } = resolveCombinedRoomTheme(room, petId);
   const bedroomVariant = getBedroomVariantConfig(bedtimeMode);
@@ -923,6 +933,171 @@ export const InteractiveRoomBackdrop: React.FC<InteractiveRoomBackdropProps> = (
           </button>
         </>
       )}
+
+      {/* === INTERACTIVE ROOM THEME LANDMARK (Unique to Cozy Cottage / Cloud Castle / Rainbow Meadow / Starlight Palace) === */}
+      {!bedtimeMode && room !== 'night' && room !== 'nursery' && (
+        <button
+          type="button"
+          data-testid="room-theme-landmark"
+          data-room-hotspot="true"
+          data-hotspot-id={themePackVisual.landmark.id}
+          aria-label={`Tap ${themePackVisual.landmark.label}`}
+          onClick={() => {
+            soundFx.unlock();
+            if (activeRoomTheme === 'pastel_cloud') {
+              soundFx.playTwinkleThreeNote();
+            } else if (activeRoomTheme === 'rainbow_meadow') {
+              soundFx.playSparkleChime();
+            } else if (activeRoomTheme === 'starlight_palace') {
+              soundFx.playRainbowTreatSfx();
+            } else {
+              soundFx.playStarlowChime(2);
+            }
+            pulseProp(themePackVisual.landmark.id);
+            onPropReact?.(
+              themePackVisual.landmark.spoken,
+              themePackVisual.landmark.cue,
+              themePackVisual.landmark.id
+            );
+          }}
+          className={`${propPointerClass} absolute left-[15%] sm:left-[18%] top-[20%] sm:top-[21%] min-w-[60px] min-h-[60px] w-16 h-16 sm:w-20 sm:h-20 rounded-[22px] bg-[#FFFDF7]/88 border-[2.5px] border-[#2D231E] shadow-[0_4px_0_rgba(45,35,30,0.22)] flex flex-col items-center justify-center cursor-pointer hover:scale-105 active:scale-95 transition-transform ${
+            activePropPulse === themePackVisual.landmark.id ? 'animate-tactile-squish' : ''
+          } ${
+            highlightedHotspotId === themePackVisual.landmark.id
+              ? 'ring-4 ring-[#FFD44A]/85 animate-gold-hint-outline'
+              : ''
+          }`}
+        >
+          {activePropPulse === themePackVisual.landmark.id && (
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute -top-4 text-base text-[#FFD44A] animate-sparkle-pop"
+            >
+              ✦ ★ ✦
+            </span>
+          )}
+          <svg viewBox="0 0 56 56" className="w-11 h-11 sm:w-13 sm:h-13" aria-hidden="true">
+            {activeRoomTheme === 'pastel_cloud' ? (
+              <>
+                <path d="M10 38 C8 31, 15 27, 20 29 C23 22, 34 22, 37 29 C43 27, 48 32, 46 39 C45 43, 12 43, 10 38 Z" fill="#FFFDF7" stroke="#2D231E" strokeWidth="2.5" />
+                <path d="M21 35 C21 20, 31 12, 40 14 C37 22, 37 29, 39 35" fill="none" stroke="#F5B83D" strokeWidth="3.2" strokeLinecap="round" />
+                <path d="M26 20 V34 M31 18 V34 M36 18 V34" stroke="#F48A9E" strokeWidth="1.8" />
+              </>
+            ) : activeRoomTheme === 'rainbow_meadow' ? (
+              <>
+                <circle cx="28" cy="28" r="14" fill="#FFD44A" stroke="#2D231E" strokeWidth="2.5" />
+                <circle cx="28" cy="11" r="6" fill="#FF8DA1" stroke="#2D231E" strokeWidth="2" />
+                <circle cx="44" cy="22" r="6" fill="#58C472" stroke="#2D231E" strokeWidth="2" />
+                <circle cx="40" cy="40" r="6" fill="#4CC2E0" stroke="#2D231E" strokeWidth="2" />
+                <circle cx="16" cy="40" r="6" fill="#9D7DE0" stroke="#2D231E" strokeWidth="2" />
+                <circle cx="12" cy="22" r="6" fill="#FF9E64" stroke="#2D231E" strokeWidth="2" />
+                <circle cx="25" cy="26" r="1.8" fill="#2D231E" />
+                <circle cx="31" cy="26" r="1.8" fill="#2D231E" />
+                <path d="M24 31 Q28 34 32 31" fill="none" stroke="#2D231E" strokeWidth="2" strokeLinecap="round" />
+              </>
+            ) : activeRoomTheme === 'starlight_palace' ? (
+              <>
+                <path d="M28 7 L33 20 L47 22 L36 31 L39 45 L28 37 L17 45 L20 31 L9 22 L23 20 Z" fill="#FFE066" stroke="#2D231E" strokeWidth="2.6" strokeLinejoin="round" />
+                <circle cx="28" cy="27" r="5" fill="#C7A8FF" stroke="#2D231E" strokeWidth="2" />
+              </>
+            ) : (
+              <>
+                <path d="M12 26 L28 12 L44 26 V44 H12 Z" fill="#FFE5B8" stroke="#2D231E" strokeWidth="2.5" strokeLinejoin="round" />
+                <path d="M9 27 L28 10 L47 27" fill="none" stroke="#F4715E" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round" />
+                <circle cx="28" cy="29" r="5" fill="#4A2E20" />
+                <circle cx="28" cy="42" r="4" fill="#FFD44A" stroke="#2D231E" strokeWidth="2" />
+              </>
+            )}
+          </svg>
+        </button>
+      )}
+
+      {/* === INTERACTIVE OWNED SHOP TOYS IN ROOM (Alive & Tappable!) === */}
+      {!bedtimeMode &&
+        room !== 'night' &&
+        room !== 'nursery' &&
+        unlockedFunIds &&
+        unlockedFunIds.length > 0 && (
+          <div
+            data-testid="room-shop-toys-shelf"
+            className="pointer-events-none absolute right-[13%] sm:right-[16%] top-[20%] sm:top-[21%] z-10 flex flex-row gap-2"
+          >
+            {FUN_SHOP_CATALOG.filter((item) => unlockedFunIds.includes(item.id))
+              .slice(0, 3)
+              .map((toy) => (
+                <button
+                  key={toy.id}
+                  type="button"
+                  data-testid={`room-toy-${toy.id}`}
+                  data-room-hotspot="true"
+                  data-hotspot-id={`toy-${toy.id}`}
+                  aria-label={`Play with ${toy.label}`}
+                  onClick={(e) => {
+                    pulseProp(`toy-${toy.id}`);
+                    onShopToyTap?.(toy.id, e.clientX, e.clientY);
+                  }}
+                  className={`${propPointerClass} relative min-w-[54px] min-h-[54px] w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-[#FFFDF7]/92 border-[2.5px] border-[#2D231E] shadow-[0_4px_0_rgba(45,35,30,0.22)] flex items-center justify-center cursor-pointer hover:scale-105 active:scale-95 transition-transform ${
+                    activePropPulse === `toy-${toy.id}` ? 'animate-tactile-squish' : ''
+                  } ${
+                    highlightedHotspotId === `toy-${toy.id}`
+                      ? 'ring-4 ring-[#FFD44A]/85 animate-gold-hint-outline'
+                      : ''
+                  }`}
+                >
+                  {activePropPulse === `toy-${toy.id}` && (
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute -top-3 text-sm text-[#FFD44A] animate-sparkle-pop"
+                    >
+                      ✦ ★
+                    </span>
+                  )}
+                  <svg viewBox="0 0 48 48" className="w-10 h-10 sm:w-11 sm:h-11" aria-hidden="true">
+                    {toy.id === 'giggle_maracas' ? (
+                      <>
+                        <rect x="20" y="26" width="6" height="15" rx="3" fill="#F5B83D" stroke="#2D231E" strokeWidth="2.2" />
+                        <ellipse cx="23" cy="17" rx="10" ry="11" fill="#F4715E" stroke="#2D231E" strokeWidth="2.4" />
+                        <path d="M13 17 H33" stroke="#FFE066" strokeWidth="3.5" />
+                      </>
+                    ) : toy.id === 'squeaky_duck_toy' ? (
+                      <>
+                        <path d="M9 30 C9 22, 18 22, 24 24 C31 26, 37 23, 39 30 C39 37, 31 40, 22 40 C13 40, 9 36, 9 30 Z" fill="#FFD43B" stroke="#2D231E" strokeWidth="2.4" />
+                        <circle cx="29" cy="18" r="8" fill="#FFD43B" stroke="#2D231E" strokeWidth="2.4" />
+                        <path d="M36 17 L43 19 L36 22 Z" fill="#F4715E" stroke="#2D231E" strokeWidth="2" />
+                        <circle cx="31" cy="16" r="1.8" fill="#2D231E" />
+                      </>
+                    ) : toy.id === 'sparkle_treats' ? (
+                      <>
+                        <rect x="13" y="15" width="22" height="25" rx="7" fill="#FFF4CC" stroke="#2D231E" strokeWidth="2.4" />
+                        <rect x="15" y="9" width="18" height="6" rx="3" fill="#F4715E" stroke="#2D231E" strokeWidth="2.2" />
+                        <path d="M24 20 L26.5 25 L32 26 L28 29.5 L29 35 L24 32 L19 35 L20 29.5 L16 26 L21.5 25 Z" fill="#FFD44A" stroke="#2D231E" strokeWidth="1.6" />
+                      </>
+                    ) : toy.id === 'disco_wand' ? (
+                      <>
+                        <path d="M11 39 L24 24" stroke="#9D7DE0" strokeWidth="5" strokeLinecap="round" />
+                        <circle cx="30" cy="17" r="10" fill="#E3F7FC" stroke="#FF8DA1" strokeWidth="3.2" />
+                        <circle cx="30" cy="17" r="10" fill="none" stroke="#2D231E" strokeWidth="1.6" />
+                      </>
+                    ) : toy.id === 'rainbow_trail' ? (
+                      <>
+                        <path d="M24 26 V42" stroke="#C9831B" strokeWidth="3.8" strokeLinecap="round" />
+                        <circle cx="24" cy="22" r="11" fill="#FF9ED6" stroke="#2D231E" strokeWidth="2.4" />
+                        <path d="M24 11 V33 M13 22 H35" stroke="#FFE066" strokeWidth="3" />
+                        <circle cx="24" cy="22" r="4" fill="#FFFDF7" stroke="#2D231E" strokeWidth="2" />
+                      </>
+                    ) : (
+                      <>
+                        <rect x="10" y="21" width="28" height="19" rx="8" fill="#9D7DE0" stroke="#2D231E" strokeWidth="2.4" />
+                        <circle cx="24" cy="30" r="6" fill="#E3FAFF" stroke="#2D231E" strokeWidth="2" />
+                        <circle cx="36" cy="13" r="4.5" fill="#B8F0FF" stroke="#2D231E" strokeWidth="1.8" />
+                        <circle cx="24" cy="11" r="3.5" fill="#FFE8F6" stroke="#2D231E" strokeWidth="1.6" />
+                      </>
+                    )}
+                  </svg>
+                </button>
+              ))}
+          </div>
+        )}
 
       {/* 4. Soft Room Vignette + Bedtime Veil + Star Glow Overlay */}
       <div

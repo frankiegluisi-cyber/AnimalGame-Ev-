@@ -81,9 +81,9 @@ test('shouldInvokeSmartAi enforces daily date rollover, VAD gate, cooldowns, and
   assert.equal(noise.invoke, false);
   assert.equal(noise.reason, 'noise_rejected');
 
-  // Routine single-word speech stays $0 local when no recent conversation occurred
+  // Routine single-word non-answer speech stays $0 local when no recent conversation occurred
   const singleWord = shouldInvokeSmartAi(
-    { kind: 'speech', transcript: 'hi', speechGateConfirmed: true },
+    { kind: 'speech', transcript: 'boop', speechGateConfirmed: true },
     BASE_SETTINGS,
     true,
     10_000
@@ -196,7 +196,7 @@ test('daily counter helpers increment, rollover, and reset cleanly', () => {
   assert.equal(reset.dailyAiCallCount, 0);
 });
 
-test('buildCompactSmartAiPayload caps history to 6 turns (140 chars each) and maps species voice', () => {
+test('buildCompactSmartAiPayload caps history to 8 turns (140 chars each) and maps species voice', () => {
   const longText = 'A'.repeat(180);
   const payload = buildCompactSmartAiPayload({
     aiBrainTier: 'lite',
@@ -212,22 +212,24 @@ test('buildCompactSmartAiPayload caps history to 6 turns (140 chars each) and ma
     lastAction: 'bedtime_on',
     recentTranscript: 'Goodnight Luma!',
     history: [
-      { role: 'evie', text: '1' },
-      { role: 'pet', text: '2' },
-      { role: 'evie', text: '3' },
-      { role: 'pet', text: '4' },
-      { role: 'evie', text: '5' },
-      { role: 'pet', text: '6' },
-      { role: 'evie', text: '7' },
+      { role: 'evie', text: '0' },
+      { role: 'pet', text: '1' },
+      { role: 'evie', text: '2' },
+      { role: 'pet', text: '3' },
+      { role: 'evie', text: '4' },
+      { role: 'pet', text: '5' },
+      { role: 'evie', text: '6' },
+      { role: 'pet', text: '7' },
+      { role: 'evie', text: '8' },
       { role: 'pet', text: longText },
     ],
   });
   assert.equal(payload.voice, 'Zephyr');
   assert.equal(payload.species, 'Unicorn');
   assert.equal(payload.timeOfDay, 'night');
-  assert.equal(payload.history.length, 6);
-  assert.equal(payload.history[0].text, '3');
-  assert.equal(payload.history[5].text.length, 140);
+  assert.equal(payload.history.length, 8);
+  assert.equal(payload.history[0].text, '2');
+  assert.equal(payload.history[7].text.length, 140);
 });
 
 test('executeSmartAiJsonWithFallback falls back silently on offline, timeout, HTTP 429/500/503, and network errors', async () => {

@@ -356,11 +356,11 @@ test('each of the 6 pets resolves a unique voice profile, species favorite foods
 test('rebalanced Room, Fun, and Wardrobe catalogs plus unlock/toggle deduction', () => {
   assert.deepEqual(
     ROOM_THEME_CATALOG.map((t) => t.cost),
-    [0, 75, 110, 140]
+    [0, 85, 135, 220]
   );
   assert.deepEqual(
     FUN_SHOP_CATALOG.map((f) => f.cost),
-    [60, 85, 100]
+    [30, 40, 50, 80, 100, 120]
   );
   for (const w of WARDROBE_CATALOG) {
     assert.ok(w.cost >= 15 && w.cost <= 45);
@@ -377,7 +377,7 @@ test('rebalanced Room, Fun, and Wardrobe catalogs plus unlock/toggle deduction',
 
   const unlockedRoom = unlockOrSelectRoomTheme(init, 'pastel_cloud');
   assert.equal(unlockedRoom.status, 'unlocked');
-  assert.equal(unlockedRoom.state.coins, 75);
+  assert.equal(unlockedRoom.state.coins, 65);
   assert.equal(unlockedRoom.state.activeRoomTheme, 'pastel_cloud');
   assert.ok(unlockedRoom.state.unlockedRoomThemes.includes('pastel_cloud'));
 
@@ -387,13 +387,13 @@ test('rebalanced Room, Fun, and Wardrobe catalogs plus unlock/toggle deduction',
     'classic_cottage'
   );
   assert.equal(backToClassic.status, 'selected');
-  assert.equal(backToClassic.state.coins, 75);
+  assert.equal(backToClassic.state.coins, 65);
   assert.equal(backToClassic.state.activeRoomTheme, 'classic_cottage');
 
   // Fun upgrade unlock & toggle
   const tooPoorFun = unlockOrToggleFunUpgrade(backToClassic.state, 'rainbow_trail');
   assert.equal(tooPoorFun.status, 'insufficient_coins');
-  assert.equal(tooPoorFun.state.coins, 75);
+  assert.equal(tooPoorFun.state.coins, 65);
 
   const richFun = unlockOrToggleFunUpgrade(
     { ...backToClassic.state, coins: 150 },
@@ -419,7 +419,7 @@ test('applyCareAction returns unified CARE_COIN_REWARDS and awards favorite snac
 
   const universalFeed = applyCareAction(base, 'feed', SNACK_CATALOG[2], 'mochi');
   assert.equal(universalFeed.coinsEarned, CARE_COIN_REWARDS.feed);
-  assert.equal(universalFeed.coinsEarned, 12);
+  assert.equal(universalFeed.coinsEarned, 8);
 
   const mochiFav = SPECIES_FAVORITE_SNACKS.mochi[0];
   assert.equal(isFavoriteSnackForPet('mochi', mochiFav.id), true);
@@ -427,14 +427,14 @@ test('applyCareAction returns unified CARE_COIN_REWARDS and awards favorite snac
 
   const favFeed = applyCareAction(base, 'feed', mochiFav, 'mochi');
   assert.equal(favFeed.coinsEarned, CARE_COIN_REWARDS.feedFavorite);
-  assert.equal(favFeed.coinsEarned, 18);
+  assert.equal(favFeed.coinsEarned, 14);
 
-  assert.equal(applyCareAction(base, 'wash').coinsEarned, 4);
-  assert.equal(applyCareAction(base, 'bath').coinsEarned, 15);
-  assert.equal(applyCareAction(base, 'sleep').coinsEarned, 15);
-  assert.equal(applyCareAction(base, 'play').coinsEarned, 10);
-  assert.equal(applyCareAction(base, 'tickle').coinsEarned, 6);
-  assert.equal(applyCareAction(base, 'dance').coinsEarned, 10);
+  assert.equal(applyCareAction(base, 'wash').coinsEarned, 3);
+  assert.equal(applyCareAction(base, 'bath').coinsEarned, 12);
+  assert.equal(applyCareAction(base, 'sleep').coinsEarned, 10);
+  assert.equal(applyCareAction(base, 'play').coinsEarned, 7);
+  assert.equal(applyCareAction(base, 'tickle').coinsEarned, 3);
+  assert.equal(applyCareAction(base, 'dance').coinsEarned, 5);
 });
 
 test('Daily Mystery Gift Box awards 40-75 coins once per day and blocks same-day double-claim', () => {

@@ -285,3 +285,36 @@ export function hasAnyAffordableShopItem(
 ): boolean {
   return resolveShopGuideTarget(input) !== null;
 }
+
+export function getAffordableShopItemIds(
+  input: ShopAffordabilityInput
+): {
+  pets: string[];
+  rooms: string[];
+  fun: string[];
+  total: number;
+} {
+  const { coins, unlockedPetIds, unlockedRoomThemes, unlockedFunIds } = input;
+  if (!Number.isFinite(coins) || coins <= 0) {
+    return { pets: [], rooms: [], fun: [], total: 0 };
+  }
+
+  const pets = MYSTERY_PET_CATALOG.filter(
+    (p) => p.id !== 'pip' && !unlockedPetIds.includes(p.id) && coins >= p.cost
+  ).map((p) => p.id);
+
+  const rooms = ROOM_THEME_CATALOG.filter(
+    (r) => r.cost > 0 && !unlockedRoomThemes.includes(r.id) && coins >= r.cost
+  ).map((r) => r.id);
+
+  const fun = FUN_SHOP_CATALOG.filter(
+    (f) => !unlockedFunIds.includes(f.id) && coins >= f.cost
+  ).map((f) => f.id);
+
+  return {
+    pets,
+    rooms,
+    fun,
+    total: pets.length + rooms.length + fun.length,
+  };
+}

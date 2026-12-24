@@ -461,10 +461,19 @@ export const PET_ROOM_OVERLAYS: Record<RoomPetThemeId, PetRoomOverlayTheme> = {
   },
 };
 
+export interface RoomThemeLandmarkVisual {
+  id: string;
+  label: string;
+  cue: CompanionCue;
+  spoken: string;
+  accent: string;
+}
+
 export interface RoomThemePackVisual {
   filterOverlay: string;
   bannerTint: string;
   sparkleColor: string;
+  landmark: RoomThemeLandmarkVisual;
 }
 
 const ROOM_THEME_PACK_VISUALS: Record<string, RoomThemePackVisual> = {
@@ -472,24 +481,52 @@ const ROOM_THEME_PACK_VISUALS: Record<string, RoomThemePackVisual> = {
     filterOverlay: 'transparent',
     bannerTint: 'rgba(255, 248, 225, 0)',
     sparkleColor: '#FFD44A',
+    landmark: {
+      id: 'landmark-cottage-bell',
+      label: 'Sunlit Birdhouse Bell',
+      cue: 'wave',
+      spoken: 'Ding-a-ling! Tweet-tweet from the cozy cottage bell!',
+      accent: '#F59656',
+    },
   },
   pastel_cloud: {
     filterOverlay:
       'linear-gradient(180deg, rgba(255,214,232,0.22) 0%, rgba(226,242,255,0.16) 100%)',
     bannerTint: 'rgba(244, 138, 158, 0.14)',
     sparkleColor: '#FFB5C5',
+    landmark: {
+      id: 'landmark-cloud-harp',
+      label: 'Bouncy Cloud Harp',
+      cue: 'dance_twirl',
+      spoken: 'Plink-plonk! Dreamy cloud harp sparkles!',
+      accent: '#F48A9E',
+    },
   },
   rainbow_meadow: {
     filterOverlay:
       'linear-gradient(135deg, rgba(255,236,179,0.2) 0%, rgba(168,238,196,0.2) 50%, rgba(180,232,255,0.2) 100%)',
     bannerTint: 'rgba(88, 196, 114, 0.14)',
     sparkleColor: '#58C472',
+    landmark: {
+      id: 'landmark-meadow-flower',
+      label: 'Singing Sun Flower',
+      cue: 'jump_happy',
+      spoken: 'Bloom-bloom! The singing rainbow flower danced for you!',
+      accent: '#58C472',
+    },
   },
   starlight_palace: {
     filterOverlay:
       'radial-gradient(circle at 50% 20%, rgba(255,230,130,0.22) 0%, rgba(139,114,214,0.2) 100%)',
     bannerTint: 'rgba(139, 114, 214, 0.16)',
     sparkleColor: '#FFE066',
+    landmark: {
+      id: 'landmark-palace-crystal',
+      label: 'Wishing Crystal Chime',
+      cue: 'rainbow_celebrate',
+      spoken: 'Shimmer-shime! Make a sparkly starlight wish!',
+      accent: '#8B72D6',
+    },
   },
 };
 

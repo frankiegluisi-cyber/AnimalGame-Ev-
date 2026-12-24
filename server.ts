@@ -107,6 +107,8 @@ interface ChatRequestBody {
   species?: string;
   room?: string;
   timeOfDay?: 'day' | 'night';
+  favoriteFood?: string;
+  favoriteToy?: string;
   favoriteItem?: string;
   recentTranscript?: string;
   message?: string;
@@ -170,34 +172,49 @@ function buildCompactPromptRequest(body: ChatRequestBody) {
   const model = ALLOWED_BRAIN_MODELS[brainTier];
   const thinkingLevel = resolveThinkingLevelForModel(model, body.thinkingLevel);
 
+  const fallbackFavParts =
+    typeof body.favoriteItem === 'string'
+      ? body.favoriteItem
+          .split(/\s*&\s*/)
+          .map((part) => part.trim())
+          .filter(Boolean)
+      : [];
+  const favoriteFood =
+    (typeof body.favoriteFood === 'string' && body.favoriteFood.trim()
+      ? body.favoriteFood.trim().slice(0, 48)
+      : fallbackFavParts[0]?.slice(0, 48)) || undefined;
+  const favoriteToy =
+    (typeof body.favoriteToy === 'string' && body.favoriteToy.trim()
+      ? body.favoriteToy.trim().slice(0, 48)
+      : fallbackFavParts[1]?.slice(0, 48)) || undefined;
+
   const promptContext: PetPromptContext = {
     petId: typeof body.petId === 'string' ? body.petId.slice(0, 24) : undefined,
     species:
       typeof body.species === 'string' ? body.species.slice(0, 32) : undefined,
     room: typeof body.room === 'string' ? body.room.slice(0, 24) : undefined,
     timeOfDay: body.timeOfDay === 'night' ? 'night' : 'day',
-    favoriteFood:
-      typeof body.favoriteItem === 'string'
-        ? body.favoriteItem.slice(0, 48)
-        : undefined,
+    favoriteFood,
+    favoriteToy,
   };
 
   const recentHistory = Array.isArray(body.history)
     ? body.history
-        .slice(-6)
-        .map(
-          (h) =>
-            `${h.role === 'evie' ? 'E' : petName}:${String(h.text ?? '').slice(0, 140)}`
-        )
-        .join(' | ')
+        .slice(-8)
+        .map((h) => {
+          const text = String(h.text ?? '').trim().slice(0, 140);
+          if (!text) return '';
+          return `${h.role === 'evie' ? 'Evie' : petName}: ${text}`;
+        })
+        .filter(Boolean)
+        .join('\n')
     : '';
 
   const roomTag = promptContext.room || 'living';
   const timeTag = promptContext.timeOfDay || 'day';
-  const favTag = promptContext.favoriteFood
-    ? `;Fav=${promptContext.favoriteFood}`
-    : '';
-  const compactContext = `Room=${roomTag};Time=${timeTag}${favTag};Meters:H=${meters.hunger},Hap=${meters.happiness},E=${meters.energy},C=${meters.hygiene};Act=${lastAction};Msg=${
+  const favFoodTag = favoriteFood ? `;FavFood=${favoriteFood}` : '';
+  const favToyTag = favoriteToy ? `;FavToy=${favoriteToy}` : '';
+  const compactContext = `Room=${roomTag};Time=${timeTag}${favFoodTag}${favToyTag};Meters:H=${meters.hunger},Hap=${meters.happiness},E=${meters.energy},C=${meters.hygiene};Act=${lastAction};Msg=${
     userMessage ||
     (mode === 'story'
       ? 'Tell a short silly riddle or tiny 2-sentence story'
@@ -205,7 +222,7 @@ function buildCompactPromptRequest(body: ChatRequestBody) {
   }`;
 
   const promptText = recentHistory
-    ? `Prev:${recentHistory}\n${compactContext}`
+    ? `Recent conversation:\n${recentHistory}\n\n${compactContext}`
     : compactContext;
 
   return {
@@ -247,11 +264,11 @@ function parseRetryDelayMs(err: unknown): number {
     const seconds = Number(match[3] || 0);
     const ms = (hours * 3600 + minutes * 60 + seconds) * 1000;
     if (ms > 0) {
-      // Cap cooldown to 30 minutes so upgrading an API key takes effect soon
-      return Math.min(ms, 30 * 60 * 1000);
+      // Cap cooldown to 5 minutes so rate limits recover quickly
+      return Math.min(ms, 5 * 60 * 1000);
     }
   }
-  return 10 * 60 * 1000;
+  return 90 * 1000;
 }
 
 function getAvailableTtsModels(): TtsModelId[] {
@@ -371,6 +388,7 @@ async function startServer() {
       },
       generation_config: {
         thinking_level: thinkingLevel,
+        max_output_tokens: 160,
       },
     });
 
@@ -438,16 +456,111 @@ async function startServer() {
     res.setHeader('Connection', 'keep-alive');
     res.flushHeaders?.();
 
-    const sendEvent = (event: string, data: unknown) => {
+    let clientClosed = false;
+    req.on('aborted', () => {
+      clientClosed = true;
+    });
+    res.on('close', () => {
       if (!res.writableEnded) {
+        clientClosed = true;
+      }
+    });
+    const isClosed = () => clientClosed || res.writableEnded;
+
+    const sendEvent = (event: string, data: unknown) => {
+      if (!isClosed()) {
         res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
       }
+    };
+
+    const streamTtsSegment = async (
+      segmentText: string,
+      emotion: PetEmotion
+    ): Promise<{ streamed: boolean; rateLimited: boolean }> => {
+      const cleanedSegment = segmentText.trim();
+      if (!cleanedSegment || isClosed()) {
+        return { streamed: false, rateLimited: false };
+      }
+
+      const style = buildTtsSpeechStyle(
+        emotion,
+        typeof body.petId === 'string' ? body.petId : undefined,
+        typeof body.species === 'string' ? body.species : undefined
+      );
+      const candidates = getAvailableTtsModels();
+      if (candidates.length === 0) {
+        return { streamed: false, rateLimited: true };
+      }
+
+      let streamed = false;
+      let sawRateLimit = false;
+      for (const ttsModel of candidates) {
+        if (isClosed()) break;
+        try {
+          const ttsStream = await audioAi.interactions.create({
+            model: ttsModel,
+            input: [
+              {
+                type: 'text',
+                text: cleanedSegment,
+                annotations: [
+                  {
+                    type: 'speech_metadata',
+                    style,
+                  },
+                ],
+              },
+            ],
+            response_format: { type: 'audio' },
+            generation_config: {
+              speech_config: [
+                {
+                  language: 'en-US',
+                  voice,
+                },
+              ],
+            },
+            stream: true,
+            store: false,
+          });
+
+          for await (const evt of ttsStream) {
+            if (isClosed()) break;
+            if (
+              evt.event_type === 'step.delta' &&
+              evt.delta.type === 'audio' &&
+              evt.delta.data
+            ) {
+              streamed = true;
+              sendEvent('audio', { pcmBase64: evt.delta.data });
+            }
+          }
+          if (streamed || isClosed()) break;
+        } catch (ttsErr: unknown) {
+          if (isRateLimitError(ttsErr)) {
+            sawRateLimit = true;
+            markTtsRateLimited(ttsModel, ttsErr);
+            continue;
+          }
+          console.warn(
+            `[api/pet/voice-turn] ${ttsModel} unavailable, switching to browser speech:`,
+            ttsErr instanceof Error ? ttsErr.message : String(ttsErr)
+          );
+          break;
+        }
+      }
+      return { streamed, rateLimited: sawRateLimit };
     };
 
     try {
       let rawBuffer = '';
       let lastPartialText = '';
       let emittedFirstSentence = false;
+      let firstSentenceSpoken = '';
+      let firstSentenceTtsPromise: Promise<{
+        streamed: boolean;
+        rateLimited: boolean;
+      }> | null = null;
 
       const textStream = await ai.interactions.create({
         model,
@@ -462,11 +575,12 @@ async function startServer() {
         },
         generation_config: {
           thinking_level: thinkingLevel,
+          max_output_tokens: 160,
         },
       });
 
       for await (const evt of textStream) {
-        if (res.writableEnded) break;
+        if (isClosed()) break;
         const delta = (
           evt as {
             delta?: { type?: string; text?: string };
@@ -481,13 +595,28 @@ async function startServer() {
             (Boolean(partial.firstSentence) && !emittedFirstSentence);
           if (partial.text && hasNewText) {
             lastPartialText = partial.text;
-            if (partial.firstSentence) emittedFirstSentence = true;
+            const isFirstSentenceArrival =
+              Boolean(partial.firstSentence) && !emittedFirstSentence;
+            if (isFirstSentenceArrival) emittedFirstSentence = true;
             sendEvent('partial_text', {
               text: partial.text,
               firstSentence: partial.firstSentence,
               latencyMs: Date.now() - startedAt,
               model,
             });
+            if (
+              includeVoice &&
+              isFirstSentenceArrival &&
+              partial.firstSentence &&
+              !firstSentenceTtsPromise &&
+              !isClosed()
+            ) {
+              firstSentenceSpoken = partial.firstSentence;
+              firstSentenceTtsPromise = streamTtsSegment(
+                firstSentenceSpoken,
+                'happy'
+              );
+            }
           }
         } else if (
           !rawBuffer &&
@@ -502,6 +631,13 @@ async function startServer() {
         }
       }
 
+      if (isClosed()) {
+        if (firstSentenceTtsPromise) {
+          void firstSentenceTtsPromise.catch(() => {});
+        }
+        return;
+      }
+
       const validated = validateStructuredReply(parseRawPetJson(rawBuffer), meters);
       const replyLatencyMs = Date.now() - startedAt;
       sendEvent('reply', {
@@ -510,80 +646,52 @@ async function startServer() {
         latencyMs: replyLatencyMs,
       });
 
-      if (includeVoice && validated.replyText) {
-        const style = buildTtsSpeechStyle(
-          validated.emotion,
-          typeof body.petId === 'string' ? body.petId : undefined,
-          typeof body.species === 'string' ? body.species : undefined
-        );
-        const candidates = getAvailableTtsModels();
+      if (includeVoice && validated.replyText && !isClosed()) {
         let streamedAnyAudio = false;
+        let wasRateLimited = false;
 
-        for (const ttsModel of candidates) {
-          if (res.writableEnded) break;
-          try {
-            const ttsStream = await audioAi.interactions.create({
-              model: ttsModel,
-              input: [
-                {
-                  type: 'text',
-                  text: validated.replyText,
-                  annotations: [
-                    {
-                      type: 'speech_metadata',
-                      style,
-                    },
-                  ],
-                },
-              ],
-              response_format: { type: 'audio' },
-              generation_config: {
-                speech_config: [
-                  {
-                    language: 'en-US',
-                    voice,
-                  },
-                ],
-              },
-              stream: true,
-              store: false,
-            });
+        if (firstSentenceTtsPromise) {
+          const firstResult = await firstSentenceTtsPromise;
+          streamedAnyAudio = firstResult.streamed;
+          wasRateLimited = firstResult.rateLimited;
 
-            for await (const evt of ttsStream) {
-              if (res.writableEnded) break;
-              if (
-                evt.event_type === 'step.delta' &&
-                evt.delta.type === 'audio' &&
-                evt.delta.data
-              ) {
-                streamedAnyAudio = true;
-                sendEvent('audio', { pcmBase64: evt.delta.data });
-              }
+          if (!isClosed() && firstResult.streamed && firstSentenceSpoken) {
+            const fullText = validated.replyText.trim();
+            const remainder = fullText
+              .slice(
+                fullText
+                  .toLowerCase()
+                  .startsWith(firstSentenceSpoken.toLowerCase())
+                  ? firstSentenceSpoken.length
+                  : fullText.length
+              )
+              .trim();
+            if (remainder) {
+              await streamTtsSegment(remainder, validated.emotion);
             }
-            if (streamedAnyAudio) break;
-          } catch (ttsErr: unknown) {
-            if (isRateLimitError(ttsErr)) {
-              markTtsRateLimited(ttsModel, ttsErr);
-              continue;
-            }
-            console.warn(
-              `[api/pet/voice-turn] ${ttsModel} unavailable, switching to browser speech:`,
-              ttsErr instanceof Error ? ttsErr.message : String(ttsErr)
-            );
-            break;
           }
+        } else {
+          const fullResult = await streamTtsSegment(
+            validated.replyText,
+            validated.emotion
+          );
+          streamedAnyAudio = fullResult.streamed;
+          wasRateLimited = fullResult.rateLimited;
         }
 
-        if (!streamedAnyAudio) {
+        if (!streamedAnyAudio && !isClosed()) {
           sendEvent('audio_fallback', {
-            reason: candidates.length === 0 ? 'rate_limited' : 'tts_unavailable',
+            reason: wasRateLimited ? 'rate_limited' : 'tts_unavailable',
           });
         }
       }
 
-      sendEvent('done', { ok: true, latencyMs: Date.now() - startedAt });
-      res.end();
+      if (!isClosed()) {
+        sendEvent('done', { ok: true, latencyMs: Date.now() - startedAt });
+        res.end();
+      }
     } catch (err: unknown) {
+      if (isClosed()) return;
       const message =
         err instanceof Error ? err.message : 'Unable to reach Gemini right now.';
       if (isRateLimitError(err)) {

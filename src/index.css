@@ -613,6 +613,128 @@
   animation: favoriteHeartBurst 1.15s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
+@keyframes thoughtCloudBob {
+  0%, 100% {
+    transform: translateY(0px) scale(1);
+  }
+  50% {
+    transform: translateY(-5px) scale(1.03);
+  }
+}
+
+@keyframes thoughtDotRise {
+  0%, 100% {
+    transform: translateY(0px) scale(1);
+    opacity: 0.92;
+  }
+  50% {
+    transform: translateY(-3px) scale(1.1);
+    opacity: 1;
+  }
+}
+
+@keyframes voiceListenRing {
+  0%, 100% {
+    transform: scale(0.97);
+    opacity: 0.55;
+  }
+  50% {
+    transform: scale(1.04);
+    opacity: 0.95;
+  }
+}
+
+@keyframes voiceSpeakGlow {
+  0%, 100% {
+    box-shadow: 0 0 0 3px rgba(255, 200, 74, 0.5), 0 0 22px rgba(244, 113, 94, 0.32);
+  }
+  50% {
+    box-shadow: 0 0 0 7px rgba(255, 200, 74, 0.8), 0 0 34px rgba(244, 113, 94, 0.52);
+  }
+}
+
+@keyframes tactileSquish {
+  0% {
+    transform: scale(1, 1);
+  }
+  30% {
+    transform: scale(1.14, 0.88);
+  }
+  65% {
+    transform: scale(0.94, 1.07);
+  }
+  100% {
+    transform: scale(1, 1);
+  }
+}
+
+@keyframes danceBopPulse {
+  0% {
+    transform: translateY(0px) scale(1, 1) rotate(0deg);
+  }
+  35% {
+    transform: translateY(-9px) scale(0.95, 1.06) rotate(-2deg);
+  }
+  70% {
+    transform: translateY(2px) scale(1.06, 0.94) rotate(2deg);
+  }
+  100% {
+    transform: translateY(0px) scale(1, 1) rotate(0deg);
+  }
+}
+
+@keyframes playdateWaveSlide {
+  0% {
+    opacity: 0;
+    transform: translateX(28px) scale(0.85);
+  }
+  100% {
+    opacity: 1;
+    transform: translateX(0px) scale(1);
+  }
+}
+
+@keyframes rainbowTreatFloat {
+  0%, 100% {
+    transform: translateY(0px) rotate(-3deg) scale(1);
+  }
+  50% {
+    transform: translateY(-9px) rotate(4deg) scale(1.07);
+  }
+}
+
+.animate-thought-cloud-bob {
+  animation: thoughtCloudBob 1.7s ease-in-out infinite;
+}
+
+.animate-thought-dot-rise {
+  animation: thoughtDotRise 1.3s ease-in-out infinite;
+}
+
+.animate-voice-listen-ring {
+  animation: voiceListenRing 1.5s ease-in-out infinite;
+}
+
+.animate-voice-speak-glow {
+  animation: voiceSpeakGlow 1.35s ease-in-out infinite;
+}
+
+.animate-tactile-squish {
+  animation: tactileSquish 320ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.animate-dance-bop {
+  animation: danceBopPulse 440ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.animate-playdate-wave {
+  animation: playdateWaveSlide 360ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-rainbow-treat {
+  animation: rainbowTreatFloat 2s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-float-gentle,
   .animate-pop-in,
@@ -644,7 +766,15 @@
   .animate-gold-hint-outline,
   .animate-gold-shop-pulse,
   .animate-guide-arrow-bounce,
-  .animate-favorite-heart-burst {
+  .animate-favorite-heart-burst,
+  .animate-thought-cloud-bob,
+  .animate-thought-dot-rise,
+  .animate-voice-listen-ring,
+  .animate-voice-speak-glow,
+  .animate-tactile-squish,
+  .animate-dance-bop,
+  .animate-playdate-wave,
+  .animate-rainbow-treat {
     animation: none;
   }
 }

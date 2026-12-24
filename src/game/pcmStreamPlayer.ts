@@ -36,7 +36,11 @@ export class PcmStreamPlayer {
         (window as unknown as { webkitAudioContext?: typeof AudioContext })
           .webkitAudioContext;
       if (!AudioCtx) return null;
-      this.ctx = new AudioCtx({ sampleRate: PCM_SAMPLE_RATE });
+      try {
+        this.ctx = new AudioCtx({ sampleRate: PCM_SAMPLE_RATE });
+      } catch {
+        this.ctx = new AudioCtx();
+      }
     }
     if (!this.masterGainNode && this.ctx) {
       const gain = this.ctx.createGain();

@@ -119,6 +119,8 @@ interface DraggableCareToolsProps {
   goldHintSegment?: GuideSegment | null;
   cravedSnackId?: string | null;
   nextBathSmudgeSvg?: { x: number; y: number } | null;
+  danceBeatStep?: number;
+  onTapBeatSparkle?: (x: number, y: number, beatIndex: number) => void;
 }
 
 // === HIT-TEST HELPERS ===
@@ -673,6 +675,8 @@ export const DraggableCareTools: React.FC<DraggableCareToolsProps> = ({
   goldHintSegment = null,
   cravedSnackId = null,
   nextBathSmudgeSvg = null,
+  danceBeatStep = 0,
+  onTapBeatSparkle,
 }) => {
   const petFoods = getFoodsForPet(activePetId);
   const petToys = getToysForPet(activePetId);
@@ -708,6 +712,8 @@ export const DraggableCareTools: React.FC<DraggableCareToolsProps> = ({
   } | null>(null);
   const [wiggleId, setWiggleId] = useState<string | null>(null);
   const [sparklePopId, setSparklePopId] = useState<string | null>(null);
+  const [poppedBeatSparkle, setPoppedBeatSparkle] = useState<number | null>(null);
+  const [tappedDancePad, setTappedDancePad] = useState<DancePadId | null>(null);
 
   // Play mode sub-tab + Shape Match + Clean-Up mini-game state
   const [internalPlayTab, setInternalPlayTab] = useState<PlaySubMode>('toys');
@@ -2188,6 +2194,10 @@ export const DraggableCareTools: React.FC<DraggableCareToolsProps> = ({
                       aria-label={`Tap musical star pad to ${pad.label}`}
                       onClick={(e) => {
                         onUserInteract?.();
+                        setTappedDancePad(pad.id);
+                        window.setTimeout(() => {
+                          setTappedDancePad((curr) => (curr === pad.id ? null : curr));
+                        }, 360);
                         const rect = e.currentTarget.getBoundingClientRect();
                         const cx =
                           e.clientX > 0 ? e.clientX : rect.left + rect.width / 2;
@@ -2195,7 +2205,9 @@ export const DraggableCareTools: React.FC<DraggableCareToolsProps> = ({
                           e.clientY > 0 ? e.clientY : rect.top + rect.height / 2;
                         onDancePad(pad.id, cx, cy);
                       }}
-                      className={`select-none flex flex-col items-center justify-center min-w-[82px] sm:min-w-[104px] py-2 px-3 rounded-[22px] border-[2.5px] border-[#2D231E] shadow-[0_4px_0_#2D231E] active:translate-y-[3px] active:scale-95 active:shadow-[0_1px_0_#2D231E] cursor-pointer transition-transform ${pad.bg}`}
+                      className={`select-none flex flex-col items-center justify-center min-w-[82px] sm:min-w-[104px] min-h-[56px] py-2 px-3 rounded-[22px] border-[2.5px] border-[#2D231E] shadow-[0_4px_0_#2D231E] active:translate-y-[3px] active:scale-95 active:shadow-[0_1px_0_#2D231E] cursor-pointer transition-transform ${pad.bg} ${
+                        tappedDancePad === pad.id ? 'animate-tactile-squish' : ''
+                      }`}
                     >
                       <svg
                         viewBox="0 0 48 48"
@@ -2249,6 +2261,102 @@ export const DraggableCareTools: React.FC<DraggableCareToolsProps> = ({
           </div>
         )}
       </div>
+
+      {/* DANCE PARTY TAPPABLE BEAT SPARKLES & FLOATING CONFETTI NOTES (Non-HUD stage edges) */}
+      {activeMode === 'play' && playTab === 'dance' && (
+        <div
+          data-testid="dance-party-beat-sparkles"
+          className="pointer-events-none fixed inset-0 z-20"
+        >
+          {/* Subtle decorative music notes pulsing on beat */}
+          <span
+            aria-hidden="true"
+            className="hidden sm:block absolute left-[24%] top-[22%] font-display text-2xl font-extrabold text-[#F5B83D] drop-shadow-[0_2px_0_#2D231E] transition-transform duration-200"
+            style={{
+              transform: danceBeatStep % 2 === 0 ? 'translateY(-6px) rotate(-10deg) scale(1.12)' : 'translateY(2px) rotate(6deg) scale(0.95)',
+            }}
+          >
+            ♪
+          </span>
+          <span
+            aria-hidden="true"
+            className="hidden sm:block absolute right-[24%] top-[20%] font-display text-2xl font-extrabold text-[#FF7EB6] drop-shadow-[0_2px_0_#2D231E] transition-transform duration-200"
+            style={{
+              transform: danceBeatStep % 2 === 1 ? 'translateY(-6px) rotate(10deg) scale(1.12)' : 'translateY(2px) rotate(-6deg) scale(0.95)',
+            }}
+          >
+            ♫
+          </span>
+
+          {(
+            [
+              {
+                idx: 0,
+                posClass: 'left-[22%] sm:left-[26%] top-[43%] sm:top-[44%]',
+                bg: '#FFE066',
+                accent: '#F4715E',
+                label: 'Pop left beat sparkle',
+              },
+              {
+                idx: 1,
+                posClass: 'right-[22%] sm:right-[26%] top-[43%] sm:top-[44%]',
+                bg: '#8AE3D4',
+                accent: '#7E6BC4',
+                label: 'Pop right beat sparkle',
+              },
+              {
+                idx: 2,
+                posClass:
+                  'left-1/2 -translate-x-1/2 top-[17%] lg:left-[31%] lg:translate-x-0 lg:top-[26%]',
+                bg: '#FFD8EB',
+                accent: '#F5B83D',
+                label: 'Pop star beat sparkle',
+              },
+            ] as const
+          ).map((orb) => {
+            const isBeatLit = danceBeatStep % 3 === orb.idx;
+            const isPopped = poppedBeatSparkle === orb.idx;
+            return (
+              <button
+                key={orb.idx}
+                type="button"
+                data-testid={`dance-beat-sparkle-${orb.idx}`}
+                aria-label={orb.label}
+                onClick={(e) => {
+                  onUserInteract?.();
+                  setPoppedBeatSparkle(orb.idx);
+                  window.setTimeout(() => {
+                    setPoppedBeatSparkle((curr) => (curr === orb.idx ? null : curr));
+                  }, 380);
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  const cx = rect.left + rect.width / 2;
+                  const cy = rect.top + rect.height / 2;
+                  onTapBeatSparkle?.(cx, cy, orb.idx);
+                }}
+                className={`pointer-events-auto absolute ${orb.posClass} flex items-center justify-center w-[56px] h-[56px] rounded-full border-[2.5px] border-[#2D231E] shadow-[0_4px_0_#2D231E] cursor-pointer transition-transform duration-150 active:scale-90 ${
+                  isPopped
+                    ? 'animate-tactile-squish scale-115'
+                    : isBeatLit
+                      ? 'scale-110 ring-4 ring-[#FFE066]/65'
+                      : 'scale-95 opacity-92'
+                }`}
+                style={{ backgroundColor: orb.bg }}
+              >
+                <svg viewBox="0 0 36 36" className="w-8 h-8" aria-hidden="true">
+                  <path
+                    d="M18 3 L21.5 13.5 L32 17 L21.5 20.5 L18 31 L14.5 20.5 L4 17 L14.5 13.5 Z"
+                    fill={orb.accent}
+                    stroke="#2D231E"
+                    strokeWidth="2.2"
+                    strokeLinejoin="round"
+                  />
+                  <circle cx="18" cy="17" r="3" fill="#FFFDF7" />
+                </svg>
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       {/* FLOATING DRAG GHOST RENDERED AT POINTER POSITION */}
       {dragging && (

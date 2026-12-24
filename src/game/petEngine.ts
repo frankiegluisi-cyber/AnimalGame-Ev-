@@ -298,6 +298,8 @@ export interface SpeciesToyDef {
   variant: 'bounce' | 'toss' | 'cuddle';
 }
 
+export type ShopPriceTier = 'quick_win' | 'mid_tier' | 'dream_unlock';
+
 export type RoomThemePackId =
   | 'classic_cottage'
   | 'pastel_cloud'
@@ -308,6 +310,9 @@ export interface RoomThemePackDef {
   id: RoomThemePackId;
   label: string;
   tagline: string;
+  landmarkName: string;
+  landmarkReaction: string;
+  priceTier: ShopPriceTier;
   cost: number;
   accent: string;
 }
@@ -317,6 +322,9 @@ export const ROOM_THEME_CATALOG: readonly RoomThemePackDef[] = [
     id: 'classic_cottage',
     label: 'Cozy Cottage',
     tagline: 'Warm storybook home',
+    landmarkName: 'Sunlit Birdhouse Bell',
+    landmarkReaction: 'Ring the cozy bell for a happy bird chirp!',
+    priceTier: 'quick_win',
     cost: 0,
     accent: '#F59656',
   },
@@ -324,58 +332,131 @@ export const ROOM_THEME_CATALOG: readonly RoomThemePackDef[] = [
     id: 'pastel_cloud',
     label: 'Cloud Castle',
     tagline: 'Dreamy pastel skies',
-    cost: 75,
+    landmarkName: 'Bouncy Cloud Harp',
+    landmarkReaction: 'Pluck soft harp chimes & floaty cloud puffs!',
+    priceTier: 'mid_tier',
+    cost: 85,
     accent: '#F48A9E',
   },
   {
     id: 'rainbow_meadow',
     label: 'Rainbow Meadow',
     tagline: 'Sunny pastel blooms',
-    cost: 110,
+    landmarkName: 'Singing Sun Flower',
+    landmarkReaction: 'Tap to bloom spinning rainbow petals!',
+    priceTier: 'mid_tier',
+    cost: 135,
     accent: '#58C472',
   },
   {
     id: 'starlight_palace',
     label: 'Starlight Palace',
     tagline: 'Twinkling golden glow',
-    cost: 140,
+    landmarkName: 'Wishing Crystal Chime',
+    landmarkReaction: 'Shimmer shooting stars & palace chimes!',
+    priceTier: 'dream_unlock',
+    cost: 220,
     accent: '#8B72D6',
   },
 ] as const;
 
-export type FunUpgradeId = 'sparkle_treats' | 'disco_wand' | 'rainbow_trail';
+export type FunUpgradeId =
+  | 'giggle_maracas'
+  | 'squeaky_duck_toy'
+  | 'sparkle_treats'
+  | 'disco_wand'
+  | 'rainbow_trail'
+  | 'bubble_machine';
+
+export type ShopToyReactionKind =
+  | 'rattle_hop'
+  | 'squeak_splash'
+  | 'sparkle_snack'
+  | 'disco_bubbles'
+  | 'rainbow_spin'
+  | 'bubble_burst';
 
 export interface FunUpgradeDef {
   id: FunUpgradeId;
   label: string;
   tagline: string;
+  playReaction: ShopToyReactionKind;
+  reactionHint: string;
+  priceTier: ShopPriceTier;
   cost: number;
   accent: string;
 }
 
 export const FUN_SHOP_CATALOG: readonly FunUpgradeDef[] = [
   {
+    id: 'giggle_maracas',
+    label: 'Giggle Maracas',
+    tagline: 'Shake-shake happy hops!',
+    playReaction: 'rattle_hop',
+    reactionHint: 'Tap to rattle & bounce!',
+    priceTier: 'quick_win',
+    cost: 30,
+    accent: '#FF8B4C',
+  },
+  {
+    id: 'squeaky_duck_toy',
+    label: 'Squeaky Duck',
+    tagline: 'Squeaks & splashes giggles!',
+    playReaction: 'squeak_splash',
+    reactionHint: 'Tap for a silly quack-hop!',
+    priceTier: 'quick_win',
+    cost: 40,
+    accent: '#FFD43B',
+  },
+  {
     id: 'sparkle_treats',
-    label: 'Sparkle Treats',
-    tagline: 'Glittering yummy snacks',
-    cost: 60,
+    label: 'Sparkle Snack Jar',
+    tagline: 'Glittering yummy snacks!',
+    playReaction: 'sparkle_snack',
+    reactionHint: 'Tap for golden treat pops!',
+    priceTier: 'quick_win',
+    cost: 50,
     accent: '#F5B83D',
   },
   {
     id: 'disco_wand',
     label: 'Disco Bubble Wand',
-    tagline: 'Rainbow bath bubbles',
-    cost: 85,
+    tagline: 'Rainbow bath & room bubbles!',
+    playReaction: 'disco_bubbles',
+    reactionHint: 'Tap to pop rainbow bubbles!',
+    priceTier: 'mid_tier',
+    cost: 80,
     accent: '#38B6D8',
   },
   {
     id: 'rainbow_trail',
-    label: 'Drag-Trail Sparkles',
-    tagline: 'Starry magic drag trail',
+    label: 'Rainbow Pinwheel',
+    tagline: 'Starry drag trail & spin!',
+    playReaction: 'rainbow_spin',
+    reactionHint: 'Tap for a sparkle spin burst!',
+    priceTier: 'mid_tier',
     cost: 100,
     accent: '#FF7EB6',
   },
+  {
+    id: 'bubble_machine',
+    label: 'Magic Bubble Popper',
+    tagline: 'Blasts silly pop bubbles!',
+    playReaction: 'bubble_burst',
+    reactionHint: 'Tap to launch big bubble bursts!',
+    priceTier: 'mid_tier',
+    cost: 120,
+    accent: '#9D7DE0',
+  },
 ] as const;
+
+export interface DailyPlayBoardState {
+  date: string;
+  feed: boolean;
+  play: boolean;
+  chat: boolean;
+  chestClaimed: boolean;
+}
 
 export interface PetSaveState {
   petName: string;
@@ -390,6 +471,7 @@ export interface PetSaveState {
   unlockedTrails: string[];
   activeTrail: string;
   lastDailyGiftDate?: string;
+  dailyPlayBoard?: DailyPlayBoardState;
   aiBrainTier: AiBrainTier;
   aiVoiceMode: AiVoiceMode;
   dailyAiCallCap: DailyAiCallCap;
@@ -694,7 +776,7 @@ export const PET_RESPONSE_JSON_SCHEMA = {
     replyText: {
       type: 'string',
       description:
-        'Short, cheerful spoken response for Evie (1-2 sentences, under 30 words, plain text with no emojis or markdown).',
+        'Short, cheerful spoken response for Evie (1-2 sentences, under 25 words, plain text with no emojis or markdown).',
     },
     emotion: {
       type: 'string',
@@ -927,6 +1009,18 @@ export function migratePetSaveState(
       /^\d{4}-\d{2}-\d{2}$/.test(parsed.lastDailyGiftDate)
         ? parsed.lastDailyGiftDate
         : undefined,
+    dailyPlayBoard:
+      parsed.dailyPlayBoard &&
+      typeof parsed.dailyPlayBoard === 'object' &&
+      parsed.dailyPlayBoard.date === todayKey
+        ? {
+            date: todayKey,
+            feed: Boolean(parsed.dailyPlayBoard.feed),
+            play: Boolean(parsed.dailyPlayBoard.play),
+            chat: Boolean(parsed.dailyPlayBoard.chat),
+            chestClaimed: Boolean(parsed.dailyPlayBoard.chestClaimed),
+          }
+        : undefined,
     aiBrainTier,
     aiVoiceMode,
     dailyAiCallCap,
@@ -1000,18 +1094,18 @@ export interface CareActionResult {
 }
 
 export const CARE_COIN_REWARDS = {
-  feed: 12,
-  feedFavorite: 18,
-  washScrub: 4,
-  bathRinse: 15,
-  play: 10,
-  tickle: 6,
-  tickleCombo: 20,
-  dance: 10,
-  cleanup: 25,
-  lullaby: 15,
-  pat: 4,
-  boop: 4,
+  feed: 8,
+  feedFavorite: 14,
+  washScrub: 3,
+  bathRinse: 12,
+  play: 7,
+  tickle: 3,
+  tickleCombo: 14,
+  dance: 5,
+  cleanup: 16,
+  lullaby: 10,
+  pat: 3,
+  boop: 3,
 } as const;
 
 export function getTodayDateKey(date: Date = new Date()): string {
@@ -1206,10 +1300,10 @@ export function stripFormattingForSpeech(raw: string): string {
     .replace(/\s+/g, ' ')
     .trim();
 
-  // Keep reply extra short and snappy (under 30 words)
+  // Keep reply extra short and snappy (under 25 words)
   const words = noMarkdown.split(' ').filter(Boolean);
-  if (words.length <= 30) return noMarkdown;
-  const trimmed = words.slice(0, 29).join(' ');
+  if (words.length <= 25) return noMarkdown;
+  const trimmed = words.slice(0, 24).join(' ');
   return /[.!?]$/.test(trimmed) ? trimmed : `${trimmed}!`;
 }
 
@@ -1329,9 +1423,9 @@ SPECIES & ROOM CONTEXT
 
 VOICE & PERSONALITY
 - Speak warmly, playfully, and naturally like a friendly cartoon pet talking directly to Evie.
-- Keep every reply extra short and punchy: 1 to 2 sentences max (under 30 words) so voice replies sound instant, snappy, and lively.
+- Keep every reply extra short and punchy: 1 to 2 sentences max (under 25 words) so voice replies sound instant, snappy, and lively.
 - Use cheerful, simple, kid-friendly language. Lightly mirror Evie's excitement, jokes, or mood.
-- Pay close attention to recent conversation history ("Prev:...") so short 1-word toddler answers (like a color, food, animal, or "yes") connect naturally to what you just asked or talked about.
+- Pay close attention to the labeled recent conversation lines ("Evie: ..." and "${safeName}: ...") above the current message so short 1-word toddler answers (like a color, food, animal, or "yes") connect naturally to what you just asked or talked about.
 - Avoid markdown, emojis, stage directions, or asterisks inside "replyText" (put feelings and actions in "emotion" and "animationCue" instead).
 
 UI & INTERACTION AWARENESS

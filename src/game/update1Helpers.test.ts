@@ -103,10 +103,10 @@ test('computeToyTossArcPoint traces a smooth elevated parabolic arc and safe lan
 });
 
 test('resolveShopGuideTarget prioritizes Luma when >=380, then affordable pets, rooms, and fun items', () => {
-  // Too few coins for anything
+  // Too few coins for anything (< 30)
   assert.equal(
     hasAnyAffordableShopItem({
-      coins: 40,
+      coins: 25,
       unlockedPetIds: ['pip'],
       unlockedRoomThemes: ['classic_cottage'],
       unlockedFunIds: [],
@@ -114,9 +114,9 @@ test('resolveShopGuideTarget prioritizes Luma when >=380, then affordable pets, 
     false
   );
 
-  // 60 coins -> cheapest Fun item (sparkle_treats = 60)
+  // 30 coins -> cheapest Quick Win toy (giggle_maracas = 30)
   const funTarget = resolveShopGuideTarget({
-    coins: 60,
+    coins: 30,
     unlockedPetIds: ['pip'],
     unlockedRoomThemes: ['classic_cottage'],
     unlockedFunIds: [],
@@ -125,9 +125,9 @@ test('resolveShopGuideTarget prioritizes Luma when >=380, then affordable pets, 
   assert.equal(funTarget.tab, 'fun');
   assert.equal(funTarget.id, FUN_SHOP_CATALOG[0].id);
 
-  // 75 coins -> Room theme (pastel_cloud = 75) beats Fun
+  // 85 coins -> Room theme (pastel_cloud = 85) beats Fun
   const roomTarget = resolveShopGuideTarget({
-    coins: 75,
+    coins: 85,
     unlockedPetIds: ['pip'],
     unlockedRoomThemes: ['classic_cottage'],
     unlockedFunIds: [],

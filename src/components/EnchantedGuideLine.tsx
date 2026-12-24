@@ -13,11 +13,13 @@ export type GuideSegment =
   | 'play_toys'
   | 'play_cleanup'
   | 'play_dressup'
-  | 'bed_toggle';
+  | 'bed_toggle'
+  | 'room_hotspot';
 
 interface EnchantedGuideLineProps {
   segment: GuideSegment | null;
   cravedSnackId?: string | null;
+  hotspotSelector?: string | null;
   onAutoFadeComplete: () => void;
 }
 
@@ -47,7 +49,8 @@ function getCenter(selector: string): { x: number; y: number; rect: DOMRect } | 
 
 function computeGuideGeometry(
   segment: GuideSegment,
-  cravedSnackId?: string | null
+  cravedSnackId?: string | null,
+  hotspotSelector?: string | null
 ): GuideGeometry | null {
   const pip = getCenter('[data-testid="pip-drop-zone"]');
   if (!pip) return null;
@@ -56,6 +59,26 @@ function computeGuideGeometry(
   const pipMouthY = pip.rect.top + pip.rect.height * 0.5;
   const pipHeadY = pip.rect.top + pip.rect.height * 0.25;
   const pipBellyY = pip.rect.top + pip.rect.height * 0.64;
+
+  if (segment === 'room_hotspot') {
+    const target =
+      (hotspotSelector ? getCenter(hotspotSelector) : null) ??
+      getCenter('[data-testid="room-theme-landmark"]') ??
+      getCenter('[data-room-hotspot="true"]');
+    if (!target) return null;
+    const startX = target.x < pipMouthX
+      ? pip.rect.left + pip.rect.width * 0.16
+      : pip.rect.right - pip.rect.width * 0.16;
+    const startY = pipMouthY;
+    const ctrlX = (startX + target.x) / 2;
+    const ctrlY = Math.min(startY, target.y) - 52;
+    return {
+      pathD: `M ${startX} ${startY} Q ${ctrlX} ${ctrlY} ${target.x} ${target.y}`,
+      startPoint: { x: startX, y: startY },
+      endPoint: { x: target.x, y: target.y },
+      accentColor: GOLD_HINT_GLOW,
+    };
+  }
 
   if (segment === 'bed_toggle') {
     const bed = getCenter('[data-testid="room-bed-toggle"]');
@@ -227,6 +250,7 @@ function computeGuideGeometry(
 export const EnchantedGuideLine: React.FC<EnchantedGuideLineProps> = ({
   segment,
   cravedSnackId = null,
+  hotspotSelector = null,
   onAutoFadeComplete,
 }) => {
   const [geom, setGeom] = useState<GuideGeometry | null>(null);
@@ -244,7 +268,7 @@ export const EnchantedGuideLine: React.FC<EnchantedGuideLineProps> = ({
     setFading(false);
 
     const measure = () => {
-      const next = computeGuideGeometry(segment, cravedSnackId);
+      const next = computeGuideGeometry(segment, cravedSnackId, hotspotSelector);
       if (next) setGeom(next);
     };
 
@@ -269,7 +293,7 @@ export const EnchantedGuideLine: React.FC<EnchantedGuideLineProps> = ({
       window.clearTimeout(doneTimer);
       window.removeEventListener('resize', measure);
     };
-  }, [segment, cravedSnackId, onAutoFadeComplete]);
+  }, [segment, cravedSnackId, hotspotSelector, onAutoFadeComplete]);
 
   // Smooth 60 FPS drifting gold star along the measured SVG curve until ~7s fade
   useEffect(() => {
