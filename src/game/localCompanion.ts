@@ -1,4 +1,4 @@
-import type { CareMeters, PetEmotion } from './petEngine';
+import type { CareMeters, CareNudgeFrequency, PetEmotion } from './petEngine';
 
 export type ActiveMode = 'feed' | 'bath' | 'tickle' | 'play';
 
@@ -37,12 +37,12 @@ export interface LocalVoiceReply {
   suggestedMode?: ActiveMode;
 }
 
-export const NUDGE_FEED_MIN_MS = 90_000;
-export const NUDGE_FEED_MAX_MS = 135_000;
-export const NUDGE_BATH_MIN_MS = 120_000;
-export const NUDGE_BATH_MAX_MS = 165_000;
-export const NUDGE_COOLDOWN_MS = 90_000;
-export const NUDGE_QUIET_AFTER_SPEECH_MS = 25_000;
+export const NUDGE_FEED_MIN_MS = 120_000;
+export const NUDGE_FEED_MAX_MS = 165_000;
+export const NUDGE_BATH_MIN_MS = 150_000;
+export const NUDGE_BATH_MAX_MS = 195_000;
+export const NUDGE_COOLDOWN_MS = 120_000;
+export const NUDGE_QUIET_AFTER_SPEECH_MS = 30_000;
 export const NUDGE_AUTO_FADE_MS = 7_000;
 
 const GREETING_REPLIES = [
@@ -352,20 +352,28 @@ export interface GentleNudgeCheckInput {
   isUserSpeaking?: boolean;
   quietAfterSpeechMs?: number;
   lastNudgeKind?: GentleNudgeKind | null;
+  nudgeFrequency?: CareNudgeFrequency;
 }
 
 /**
  * Pure check deciding whether a gentle Hungry or Bath nudge should trigger right now.
- * Enforces idle safety, 25s post-speech quiet window, and 90s cooldown between nudges.
+ * Enforces idle safety, post-speech quiet window, long cooldowns, and Parent Care Nudge Frequency
+ * so the pet gives at most 1 gentle suggestion, waits quietly, and never nags back-to-back.
  */
 export function evaluateGentleNudge(
   input: GentleNudgeCheckInput
 ): GentleNudgeKind | null {
+  const frequency = input.nudgeFrequency ?? 'normal';
+  if (frequency === 'off') {
+    return null;
+  }
+
   if (!input.isIdle || input.activeNudge !== null || input.isUserSpeaking) {
     return null;
   }
 
-  const quietMs = input.quietAfterSpeechMs ?? NUDGE_QUIET_AFTER_SPEECH_MS;
+  const multiplier = frequency === 'rarely' ? 2 : 1;
+  const quietMs = (input.quietAfterSpeechMs ?? NUDGE_QUIET_AFTER_SPEECH_MS) * multiplier;
   if (
     typeof input.lastSpeechOrReplyAt === 'number' &&
     input.lastSpeechOrReplyAt > 0 &&
@@ -374,19 +382,22 @@ export function evaluateGentleNudge(
     return null;
   }
 
-  if (input.lastNudgeAt > 0 && input.now - input.lastNudgeAt < NUDGE_COOLDOWN_MS) {
+  const cooldownMs = NUDGE_COOLDOWN_MS * multiplier;
+  if (input.lastNudgeAt > 0 && input.now - input.lastNudgeAt < cooldownMs) {
     return null;
   }
 
+  const effectiveFeedInterval = input.feedIntervalMs * multiplier;
+  const effectiveBathInterval = input.bathIntervalMs * multiplier;
   const fedElapsed = input.now - input.lastFedAt;
   const bathElapsed = input.now - input.lastBathedAt;
-  const hungryDue = fedElapsed >= input.feedIntervalMs;
-  const bathDue = bathElapsed >= input.bathIntervalMs;
+  const hungryDue = fedElapsed >= effectiveFeedInterval;
+  const bathDue = bathElapsed >= effectiveBathInterval;
 
   if (hungryDue && bathDue) {
     if (input.lastNudgeKind === 'hungry') return 'bath';
     if (input.lastNudgeKind === 'bath') return 'hungry';
-    return fedElapsed - input.feedIntervalMs >= bathElapsed - input.bathIntervalMs
+    return fedElapsed - effectiveFeedInterval >= bathElapsed - effectiveBathInterval
       ? 'hungry'
       : 'bath';
   }

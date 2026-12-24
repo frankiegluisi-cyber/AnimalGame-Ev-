@@ -20,10 +20,11 @@ import {
   cancelPressHold,
   createIdlePressHold,
   evaluatePressHold,
+  exitDocumentFullscreen,
   getFullscreenElement,
   isFullscreenSupported,
+  requestDocumentFullscreen,
   startPressHold,
-  toggleDocumentFullscreen,
 } from '../game/phase6Helpers';
 import {
   GamepadHudIcon,
@@ -56,6 +57,7 @@ interface CareHudAndDockProps {
   parrotMicFallback?: boolean;
   tickleProgress?: number;
   petAnchoredCorner?: boolean;
+  fullscreenLockEnabled?: boolean;
   onSelectMode: (mode: ActiveMode) => void;
   onToggleMute: () => void;
   onToggleParrotEcho?: () => void;
@@ -233,6 +235,7 @@ export const CareHudAndDock: React.FC<CareHudAndDockProps> = ({
   parrotMicFallback = false,
   tickleProgress = 0,
   petAnchoredCorner = false,
+  fullscreenLockEnabled = true,
   onSelectMode,
   onToggleMute,
   onToggleParrotEcho,
@@ -250,11 +253,17 @@ export const CareHudAndDock: React.FC<CareHudAndDockProps> = ({
   const [coinBump, setCoinBump] = useState(false);
   const prevCoinsRef = useRef(coins);
 
-  // Fullscreen state (gracefully hidden if unsupported)
+  // Fullscreen state + 1.8s hold-to-exit lock state (gracefully hidden if unsupported)
   const [fullscreenSupported] = useState(() => isFullscreenSupported());
   const [isFullscreen, setIsFullscreen] = useState(() =>
     Boolean(getFullscreenElement())
   );
+  const [fsExitProgress, setFsExitProgress] = useState(0);
+  const [fsExitHint, setFsExitHint] = useState(false);
+  const fsHoldStartRef = useRef<number | null>(null);
+  const fsHoldRafRef = useRef<number | null>(null);
+  const fsHoldTriggeredRef = useRef(false);
+  const fsHintTimeoutRef = useRef<number | null>(null);
 
   // Parent / Dev Controls 5,000 ms press-and-hold state
   const [parentHoldProgress, setParentHoldProgress] = useState(0);
@@ -381,10 +390,60 @@ export const CareHudAndDock: React.FC<CareHudAndDockProps> = ({
     holdRafRef.current = requestAnimationFrame(step);
   };
 
+  const cancelFullscreenExitHold = (showShortTapHint: boolean) => {
+    if (fsHoldRafRef.current !== null) {
+      cancelAnimationFrame(fsHoldRafRef.current);
+      fsHoldRafRef.current = null;
+    }
+    const wasHolding = fsHoldStartRef.current !== null;
+    fsHoldStartRef.current = null;
+    setFsExitProgress(0);
+
+    if (showShortTapHint && wasHolding && !fsHoldTriggeredRef.current) {
+      setFsExitHint(true);
+      if (fsHintTimeoutRef.current !== null) {
+        clearTimeout(fsHintTimeoutRef.current);
+      }
+      fsHintTimeoutRef.current = window.setTimeout(
+        () => setFsExitHint(false),
+        2200
+      );
+    }
+    fsHoldTriggeredRef.current = false;
+  };
+
+  const startFullscreenExitHold = () => {
+    cancelFullscreenExitHold(false);
+    fsHoldStartRef.current = performance.now();
+    fsHoldTriggeredRef.current = false;
+
+    const step = (now: number) => {
+      if (fsHoldStartRef.current === null) return;
+      const elapsed = now - fsHoldStartRef.current;
+      const ratio = Math.min(1, elapsed / PARENT_EXIT_HOLD_MS);
+      setFsExitProgress(ratio);
+
+      if (ratio >= 1) {
+        fsHoldTriggeredRef.current = true;
+        fsHoldStartRef.current = null;
+        fsHoldRafRef.current = null;
+        setFsExitProgress(0);
+        setFsExitHint(false);
+        void exitDocumentFullscreen().then(() => setIsFullscreen(false));
+        return;
+      }
+      fsHoldRafRef.current = requestAnimationFrame(step);
+    };
+
+    fsHoldRafRef.current = requestAnimationFrame(step);
+  };
+
   useEffect(() => {
     return () => {
       if (holdRafRef.current !== null) cancelAnimationFrame(holdRafRef.current);
       if (hintTimeoutRef.current !== null) clearTimeout(hintTimeoutRef.current);
+      if (fsHoldRafRef.current !== null) cancelAnimationFrame(fsHoldRafRef.current);
+      if (fsHintTimeoutRef.current !== null) clearTimeout(fsHintTimeoutRef.current);
     };
   }, []);
 
@@ -553,37 +612,112 @@ export const CareHudAndDock: React.FC<CareHudAndDockProps> = ({
             )}
           </button>
 
-          {/* Standalone Fullscreen Toggle (gracefully hidden if unsupported) */}
+          {/* Fullscreen Toggle with 1.8s Hold-to-Exit Lock when Fullscreen Lock is enabled */}
           {fullscreenSupported && (
-            <button
-              type="button"
-              tabIndex={-1}
-              data-testid="fullscreen-toggle-button"
-              aria-pressed={isFullscreen}
-              onClick={(e) => {
-                e.currentTarget.blur();
-                void toggleDocumentFullscreen().then((next) =>
-                  setIsFullscreen(next)
-                );
-              }}
-              aria-label={
-                isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'
-              }
-              title={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
-              className="w-9 h-9 sm:w-10 sm:h-10 rounded-2xl bg-[#FFFDF7]/95 backdrop-blur-[2px] border-2 border-[#2D231E] shadow-[0_2px_0_rgba(45,35,30,0.16)] flex items-center justify-center hover:bg-[#FAF1E1] active:scale-95 transition-all duration-150 cursor-pointer shrink-0"
-            >
-              {isFullscreen ? (
-                <Minimize2
-                  className="w-4 h-4 sm:w-5 sm:h-5 text-[#2D231E]"
-                  aria-hidden="true"
-                />
-              ) : (
-                <Maximize2
-                  className="w-4 h-4 sm:w-5 sm:h-5 text-[#2D231E]"
-                  aria-hidden="true"
-                />
+            <div className="relative">
+              <button
+                type="button"
+                tabIndex={-1}
+                data-testid="fullscreen-toggle-button"
+                data-fullscreen-locked={
+                  isFullscreen && fullscreenLockEnabled ? 'true' : 'false'
+                }
+                aria-pressed={isFullscreen}
+                onPointerDown={(e) => {
+                  if (isFullscreen && fullscreenLockEnabled) {
+                    e.currentTarget.setPointerCapture?.(e.pointerId);
+                    startFullscreenExitHold();
+                  }
+                }}
+                onPointerUp={() => {
+                  if (isFullscreen && fullscreenLockEnabled) {
+                    cancelFullscreenExitHold(true);
+                  }
+                }}
+                onPointerCancel={() => {
+                  if (isFullscreen && fullscreenLockEnabled) {
+                    cancelFullscreenExitHold(false);
+                  }
+                }}
+                onPointerLeave={() => {
+                  if (fsHoldStartRef.current !== null) {
+                    cancelFullscreenExitHold(true);
+                  }
+                }}
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  if (!isFullscreen) {
+                    void requestDocumentFullscreen().then((entered) => {
+                      if (entered) setIsFullscreen(true);
+                    });
+                  } else if (!fullscreenLockEnabled) {
+                    void exitDocumentFullscreen().then(() =>
+                      setIsFullscreen(false)
+                    );
+                  }
+                }}
+                onContextMenu={(e) => e.preventDefault()}
+                aria-label={
+                  isFullscreen
+                    ? fullscreenLockEnabled
+                      ? 'Hold for 1.8 seconds to exit fullscreen'
+                      : 'Exit fullscreen'
+                    : 'Enter fullscreen'
+                }
+                title={
+                  isFullscreen
+                    ? fullscreenLockEnabled
+                      ? 'Hold 1.8s to exit fullscreen'
+                      : 'Exit fullscreen'
+                    : 'Enter fullscreen'
+                }
+                className="relative w-9 h-9 sm:w-10 sm:h-10 rounded-2xl bg-[#FFFDF7]/95 backdrop-blur-[2px] border-2 border-[#2D231E] shadow-[0_2px_0_rgba(45,35,30,0.16)] flex items-center justify-center hover:bg-[#FAF1E1] active:scale-95 transition-all duration-150 cursor-pointer shrink-0 touch-none"
+              >
+                {isFullscreen && fullscreenLockEnabled && (
+                  <svg
+                    viewBox="0 0 38 38"
+                    data-testid="fullscreen-exit-progress-ring"
+                    className="pointer-events-none absolute inset-0 w-full h-full -rotate-90"
+                    aria-hidden="true"
+                  >
+                    <circle
+                      cx="19"
+                      cy="19"
+                      r="16"
+                      fill="none"
+                      stroke="#F5A623"
+                      strokeWidth="3.5"
+                      strokeDasharray={ringCircumference}
+                      strokeDashoffset={
+                        ringCircumference * (1 - fsExitProgress)
+                      }
+                      strokeLinecap="round"
+                    />
+                  </svg>
+                )}
+                {isFullscreen ? (
+                  <Minimize2
+                    className="w-4 h-4 sm:w-5 sm:h-5 text-[#2D231E] relative z-10"
+                    aria-hidden="true"
+                  />
+                ) : (
+                  <Maximize2
+                    className="w-4 h-4 sm:w-5 sm:h-5 text-[#2D231E] relative z-10"
+                    aria-hidden="true"
+                  />
+                )}
+              </button>
+
+              {fsExitHint && (
+                <div
+                  role="status"
+                  data-testid="fullscreen-exit-hold-hint"
+                  className="absolute right-0 top-12 px-3 py-1.5 rounded-xl bg-[#2D231E] text-[#FFFDF7] text-xs font-semibold whitespace-nowrap shadow-md animate-pop-in z-20"
+                >
+                  Hold 1.8s to exit fullscreen
+                </div>
               )}
-            </button>
+            </div>
           )}
 
           {/* Discreet Toddler-Safe Parent / Dev Controls Gear (5,000 ms press-and-hold) */}

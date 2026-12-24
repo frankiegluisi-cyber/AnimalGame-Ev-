@@ -171,10 +171,13 @@ test('SPECIES_ECHO_PRESETS defines distinct flavors for all 6 pets and computeSi
   assert.equal(getSpeciesEchoPreset('unknown_pet').petId, 'pip');
   assert.equal(SPECIES_ECHO_PRESETS.luma.shimmerAccent, true);
   assert.equal(SPECIES_ECHO_PRESETS.mochi.playbackRate, 1.38);
-  assert.equal(SPECIES_ECHO_PRESETS.mochi.filterGainDb, 3.0);
-  assert.equal(SPECIES_ECHO_PRESETS.mochi.detuneCents, 20);
+  assert.equal(SPECIES_ECHO_PRESETS.mochi.filterFreqHz, 1850);
+  assert.equal(SPECIES_ECHO_PRESETS.mochi.filterGainDb, 1.5);
+  assert.equal(SPECIES_ECHO_PRESETS.mochi.detuneCents, 12);
   assert.equal(SPECIES_ECHO_PRESETS.luma.playbackRate, 1.36);
-  assert.equal(SPECIES_ECHO_PRESETS.luma.echoWetGain, 0.24);
+  assert.equal(SPECIES_ECHO_PRESETS.luma.filterFreqHz, 2200);
+  assert.equal(SPECIES_ECHO_PRESETS.luma.filterGainDb, 1.2);
+  assert.equal(SPECIES_ECHO_PRESETS.luma.echoWetGain, 0.22);
   assert.equal(SPECIES_ECHO_PRESETS.biscuit.playbackRate, 1.24);
   assert.equal(SPECIES_ECHO_PRESETS.biscuit.filterFreqHz, 460);
   assert.equal(SPECIES_ECHO_PRESETS.clover.playbackRate, 1.26);

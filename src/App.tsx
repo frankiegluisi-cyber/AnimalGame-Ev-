@@ -3,14 +3,17 @@ import {
   applyCareDecay,
   createInitialSaveState,
   getPetVoiceProfile,
+  MYSTERY_PET_CATALOG,
   migratePetSaveState,
   sanitizePetName,
   selectActivePet,
   unlockOrSelectRoomTheme,
   unlockOrToggleFunUpgrade,
   unlockPet,
+  validateStructuredReply,
   type AiBrainTier,
   type AiVoiceMode,
+  type CareNudgeFrequency,
   type DailyAiCallCap,
   type FunUpgradeId,
   type MysteryPetDef,
@@ -58,7 +61,6 @@ import { soundFx } from './game/soundFx';
 import { voiceMimic, type VoiceMimicErrorCode } from './game/voiceMimic';
 import {
   buildCompactSmartAiPayload,
-  executeSmartAiJsonWithFallback,
   incrementDailyAiUsage,
   MAX_SMART_AI_HISTORY_CHARS,
   MAX_SMART_AI_HISTORY_TURNS,
@@ -97,7 +99,10 @@ import {
 import { PauseModal, RenameModal } from './components/RenameModal';
 import { ShopModal } from './components/ShopModal';
 import { NurseryHatchView } from './components/NurseryHatchView';
-import { ParentControlsModal } from './components/ParentControlsModal';
+import {
+  ParentControlsModal,
+  type ApiHealthStatus,
+} from './components/ParentControlsModal';
 import { InteractiveRoomBackdrop } from './components/InteractiveRoomBackdrop';
 import { CoinIcon } from './components/HudIcons';
 import {
@@ -105,10 +110,12 @@ import {
   DEV_BONUS_COINS,
   PET_SAVE_STORAGE_KEY,
   getBedtimeActivityReaction,
+  getFullscreenElement,
   getPetStageClearance,
   getToyTapBackReaction,
   grantBonusCoinsAndPersist,
   loadBedtimeMode,
+  requestDocumentFullscreen,
   resolveRoomScene,
   saveBedtimeMode,
   toggleBedtimeMode,
@@ -128,8 +135,8 @@ import {
 type GameShellState = 'title' | 'playing' | 'paused';
 
 const SAVE_STORAGE_KEY = PET_SAVE_STORAGE_KEY;
-const SILENCE_DEBOUNCE_MS = 1300;
-const RECENT_CONVERSATION_WINDOW_MS = 20_000;
+const SILENCE_DEBOUNCE_MS = 1150;
+const RECENT_CONVERSATION_WINDOW_MS = 45_000;
 const SPEECH_POST_CANCEL_DELAY_MS = 20;
 const RESUME_LISTENING_COOLDOWN_MS = 200;
 const MAX_SPEECH_TRANSIENT_RETRIES = 3;
@@ -284,6 +291,8 @@ export default function App() {
   const [isOnline, setIsOnline] = useState<boolean>(() =>
     typeof navigator !== 'undefined' ? navigator.onLine !== false : true
   );
+  const [lastApiLatencyMs, setLastApiLatencyMs] = useState<number | null>(null);
+  const [lastApiStatus, setLastApiStatus] = useState<ApiHealthStatus>('idle');
 
   // Feed / Play Hover Glow States
   const [isFoodHovering, setIsFoodHovering] = useState(false);
@@ -445,6 +454,40 @@ export default function App() {
       // Ignore storage quota issues gracefully
     }
   }, [saveState]);
+
+  // Sync toddler-safe max volume cap across all audio engines (SFX, Gemini PCM stream, Parrot Echo)
+  useEffect(() => {
+    const cap = saveState.maxVolumeCap;
+    soundFx.setMaxVolumeCap(cap);
+    pcmStreamPlayer.setMaxVolumeCap(cap);
+    voiceMimic.setMaxVolumeCap(cap);
+  }, [saveState.maxVolumeCap]);
+
+  // Auto-request fullscreen on first user tap when playing with Fullscreen Lock enabled (Fire Tablet friendly)
+  useEffect(() => {
+    if (
+      typeof window === 'undefined' ||
+      gameState !== 'playing' ||
+      !saveState.fullscreenLockEnabled ||
+      getFullscreenElement()
+    ) {
+      return;
+    }
+    const handleFirstTap = () => {
+      if (!getFullscreenElement() && gameStateRef.current === 'playing') {
+        void requestDocumentFullscreen();
+      }
+    };
+    window.addEventListener('pointerdown', handleFirstTap, {
+      capture: true,
+      once: true,
+    });
+    return () => {
+      window.removeEventListener('pointerdown', handleFirstTap, {
+        capture: true,
+      });
+    };
+  }, [gameState, saveState.fullscreenLockEnabled]);
 
   // Preload browser SpeechSynthesis voices cleanly
   useEffect(() => {
@@ -806,6 +849,10 @@ export default function App() {
           );
           utterance.pitch = prosody.pitch;
           utterance.rate = prosody.rate;
+          utterance.volume = Math.max(
+            0.2,
+            Math.min(1, saveStateRef.current.maxVolumeCap)
+          );
 
           utterance.onend = finishSpeaking;
           utterance.onerror = finishSpeaking;
@@ -873,6 +920,10 @@ export default function App() {
             } else {
               const audio = new Audio(
                 `data:${data.mimeType || 'audio/wav'};base64,${data.audioBase64}`
+              );
+              audio.volume = Math.max(
+                0.2,
+                Math.min(1, saveStateRef.current.maxVolumeCap)
               );
               audio.onended = finishSpeaking;
               audio.onerror = () => speakWithBrowserSynthesis();
@@ -1083,52 +1134,33 @@ export default function App() {
         }
       };
 
-      // Mode 1: Free Browser Voice ($0) -> compact /api/pet/chat JSON with 3.5s AbortController timeout
-      if (!decision.includeVoice) {
-        const result = await executeSmartAiJsonWithFallback({
-          payload,
-          fallbackReply: () => {
-            const fb = params.localFallback();
-            return {
-              replyText: fb.text,
-              emotion: fb.emotion,
-              animationCue: 'wave',
-              suggestedActivity: 'none',
-              coinBonus: 0,
-            };
-          },
-          timeoutMs: SMART_AI_TIMEOUT_MS,
-          isOnline: () => isOnlineRef.current,
-          externalSignal: turnController.signal,
-        });
-
-        if (turnToken !== smartAiTurnTokenRef.current) return;
-        if (result.source === 'local') {
-          runLocalFallback();
-          return;
-        }
-        applySmartReply(result.reply, false);
-        return;
-      }
-
-      // Mode 2: Cartoon AI Voice (gemini-3.8-flash-lite-tts) -> /api/pet/voice-turn SSE with 3.5s timeout
+      // Stream ALL Smart AI turns over SSE (/api/pet/voice-turn) so partial_text starts immediately
+      // and time-to-first-word is minimized for both Free Browser Voice and Cartoon AI Voice.
+      const requestStartedAt = performance.now();
       const replyTimeout = window.setTimeout(() => {
         turnController.abort();
       }, SMART_AI_TIMEOUT_MS);
 
       const replyBox: { value: PetStructuredReply | null } = { value: null };
       let streamedAudio = false;
+      let audioFallbackHandled = false;
+      let recordedFirstWordLatency = false;
+      let earlySpokenSentence = '';
 
       try {
         const res = await fetch('/api/pet/voice-turn', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            Accept: 'text/event-stream',
+          },
           body: JSON.stringify(payload),
           signal: turnController.signal,
         });
 
         if (!res.ok || !res.body || !isOnlineRef.current) {
           window.clearTimeout(replyTimeout);
+          setLastApiStatus(isOnlineRef.current ? 'fallback' : 'offline');
           runLocalFallback();
           return;
         }
@@ -1150,12 +1182,114 @@ export default function App() {
             }
           }
           if (!dataStr) return;
-          const parsed = JSON.parse(dataStr) as Record<string, unknown>;
 
-          if (currentEvent === 'reply') {
+          let parsed: Record<string, unknown>;
+          try {
+            parsed = JSON.parse(dataStr) as Record<string, unknown>;
+          } catch {
+            return;
+          }
+
+          if (currentEvent === 'partial_text') {
+            if (turnToken !== smartAiTurnTokenRef.current) return;
+            const partialText =
+              typeof parsed.text === 'string' ? parsed.text.trim() : '';
+            const firstSentence =
+              typeof parsed.firstSentence === 'string'
+                ? parsed.firstSentence.trim()
+                : '';
+            if (partialText) {
+              setSpeechText(partialText);
+              setLastApiStatus('connected');
+              if (!recordedFirstWordLatency) {
+                recordedFirstWordLatency = true;
+                const ms =
+                  typeof parsed.latencyMs === 'number'
+                    ? Math.round(parsed.latencyMs)
+                    : Math.round(performance.now() - requestStartedAt);
+                setLastApiLatencyMs(ms);
+              }
+            }
+            // Start speaking the first sentence immediately in Free Browser Voice mode
+            if (
+              !decision.includeVoice &&
+              firstSentence &&
+              !earlySpokenSentence &&
+              !mutedRef.current
+            ) {
+              earlySpokenSentence = firstSentence;
+              speakPipLine(firstSentence, 'happy');
+            }
+          } else if (currentEvent === 'reply') {
             window.clearTimeout(replyTimeout);
-            const nextReply = parsed as unknown as PetStructuredReply;
+            const nextReply = validateStructuredReply(
+              parsed,
+              saveStateRef.current.meters
+            );
             replyBox.value = nextReply;
+            setLastApiStatus('connected');
+            const ms =
+              typeof parsed.latencyMs === 'number'
+                ? Math.round(parsed.latencyMs)
+                : Math.round(performance.now() - requestStartedAt);
+            setLastApiLatencyMs(ms);
+
+            if (!decision.includeVoice) {
+              if (earlySpokenSentence) {
+                applySmartReply(nextReply, true);
+                // Queue only the remaining second sentence (if any) without interrupting the first sentence
+                const fullText = nextReply.replyText.trim();
+                const remainder = fullText
+                  .slice(
+                    fullText
+                      .toLowerCase()
+                      .startsWith(earlySpokenSentence.toLowerCase())
+                      ? earlySpokenSentence.length
+                      : fullText.length
+                  )
+                  .trim();
+                if (
+                  remainder &&
+                  !mutedRef.current &&
+                  typeof window !== 'undefined' &&
+                  'speechSynthesis' in window
+                ) {
+                  try {
+                    const utterance = new SpeechSynthesisUtterance(remainder);
+                    const voices =
+                      cachedVoicesRef.current.length > 0
+                        ? cachedVoicesRef.current
+                        : window.speechSynthesis.getVoices();
+                    const bestVoice = selectBestWarmEnglishVoice(voices);
+                    if (bestVoice) {
+                      utterance.voice = bestVoice;
+                      utterance.lang = bestVoice.lang || 'en-US';
+                    } else {
+                      utterance.lang = 'en-US';
+                    }
+                    const prosody = computeExpressiveProsody(
+                      nextReply.emotion,
+                      Math.random,
+                      getPetVoiceProfile(saveStateRef.current.activePetId)
+                    );
+                    utterance.pitch = prosody.pitch;
+                    utterance.rate = prosody.rate;
+                    utterance.volume = Math.max(
+                      0.2,
+                      Math.min(1, saveStateRef.current.maxVolumeCap)
+                    );
+                    window.speechSynthesis.speak(utterance);
+                  } catch {
+                    // Ignore browser speech queue issues
+                  }
+                }
+              } else {
+                applySmartReply(nextReply, false);
+              }
+              audioFallbackHandled = true;
+              return;
+            }
+
             applySmartReply(nextReply, true);
             if (!mutedRef.current) {
               pauseListeningImmediately();
@@ -1190,7 +1324,8 @@ export default function App() {
             pcmStreamPlayer.pushBase64Pcm(parsed.pcmBase64);
           } else if (currentEvent === 'audio_fallback') {
             pcmStreamPlayer.stop();
-            if (replyBox.value) {
+            if (replyBox.value && !audioFallbackHandled) {
+              audioFallbackHandled = true;
               speakPipLine(replyBox.value.replyText, replyBox.value.emotion);
             }
           } else if (currentEvent === 'error') {
@@ -1214,24 +1349,34 @@ export default function App() {
         window.clearTimeout(replyTimeout);
         const finalReply = replyBox.value;
         if (!finalReply) {
+          setLastApiStatus(isOnlineRef.current ? 'fallback' : 'offline');
           runLocalFallback();
           return;
         }
-        if (streamedAudio) {
-          if (!pcmStreamPlayer.finishStream()) {
-            speakPipLine(finalReply.replyText, finalReply.emotion);
+        if (decision.includeVoice) {
+          if (streamedAudio) {
+            if (!pcmStreamPlayer.finishStream() && !audioFallbackHandled) {
+              audioFallbackHandled = true;
+              speakPipLine(finalReply.replyText, finalReply.emotion);
+            }
+          } else {
+            pcmStreamPlayer.stop();
+            if (!audioFallbackHandled) {
+              audioFallbackHandled = true;
+              speakPipLine(finalReply.replyText, finalReply.emotion);
+            }
           }
-        } else {
-          pcmStreamPlayer.stop();
-          speakPipLine(finalReply.replyText, finalReply.emotion);
         }
       } catch {
         window.clearTimeout(replyTimeout);
         pcmStreamPlayer.stop();
         if (turnToken !== smartAiTurnTokenRef.current) return;
+        setLastApiStatus(isOnlineRef.current ? 'fallback' : 'offline');
         if (replyBox.value) {
-          speakPipLine(replyBox.value.replyText, replyBox.value.emotion);
-        } else {
+          if (!audioFallbackHandled) {
+            speakPipLine(replyBox.value.replyText, replyBox.value.emotion);
+          }
+        } else if (!earlySpokenSentence) {
           runLocalFallback();
         }
       }
@@ -1267,6 +1412,8 @@ export default function App() {
       const hasRecentConversation =
         lastPetReplyAtRef.current > 0 &&
         now - lastPetReplyAtRef.current <= RECENT_CONVERSATION_WINDOW_MS;
+      const isActiveTurn =
+        hasRecentConversation || smartAiHistoryRef.current.length > 0;
 
       const localFallback = () =>
         generateLocalReply(
@@ -1292,6 +1439,7 @@ export default function App() {
           transcript: cleaned,
           speechGateConfirmed,
           hasRecentConversation,
+          isActiveTurn,
         },
         lastAction: 'talking',
         localFallback,
@@ -1984,6 +2132,7 @@ export default function App() {
         isUserSpeaking,
         quietAfterSpeechMs: NUDGE_QUIET_AFTER_SPEECH_MS,
         lastNudgeKind: lastNudgeKindRef.current,
+        nudgeFrequency: saveStateRef.current.careNudgeFrequency,
       });
 
       if (!nextNudge) return;
@@ -2061,14 +2210,8 @@ export default function App() {
       }, 80);
     }
 
-    if (
-      typeof document !== 'undefined' &&
-      !document.fullscreenElement &&
-      document.documentElement.requestFullscreen
-    ) {
-      document.documentElement.requestFullscreen().catch(() => {});
-    }
-  }, [triggerCue]);
+    void requestDocumentFullscreen();
+  }, [clearActiveNudge, triggerCue]);
 
   // Global keyboard shortcuts (Enter/Space on Title, P/Esc Pause, M Mute)
   useEffect(() => {
@@ -2584,11 +2727,12 @@ export default function App() {
     const size = 56 + (id % 3) * 8;
     const hue = (id * 65) % 360;
 
+    const hasDisco = saveStateRef.current.unlockedTrails.includes('disco_wand');
+    const extraId = hasDisco ? wandBubbleIdRef.current++ : null;
+
     setWandBubbles((prev) => {
-      const hasDisco = saveStateRef.current.unlockedTrails.includes('disco_wand');
       const nextList = [...prev.slice(-11), { id, x: bx, y: by, size, hue }];
-      if (hasDisco) {
-        const extraId = wandBubbleIdRef.current++;
+      if (extraId !== null) {
         nextList.push({
           id: extraId,
           x: Math.max(44, Math.min(vw - 44, bx + 28)),
@@ -2600,7 +2744,9 @@ export default function App() {
       return nextList.slice(-14);
     });
     window.setTimeout(() => {
-      setWandBubbles((prev) => prev.filter((b) => b.id !== id));
+      setWandBubbles((prev) =>
+        prev.filter((b) => b.id !== id && b.id !== extraId)
+      );
     }, 5600);
   }, []);
 
@@ -3324,6 +3470,126 @@ export default function App() {
     setSaveState(nextState);
   }, []);
 
+  const handleChangeFullscreenLock = useCallback(
+    (fullscreenLockEnabled: boolean) => {
+      const { nextState } = updateSmartAiSettingsAndPersist(
+        saveStateRef.current,
+        { fullscreenLockEnabled },
+        typeof window !== 'undefined' ? window.localStorage : null
+      );
+      saveStateRef.current = nextState;
+      setSaveState(nextState);
+    },
+    []
+  );
+
+  const handleChangeMaxVolumeCap = useCallback((maxVolumeCap: number) => {
+    const clamped = Math.max(0.2, Math.min(1, maxVolumeCap));
+    const { nextState } = updateSmartAiSettingsAndPersist(
+      saveStateRef.current,
+      { maxVolumeCap: clamped },
+      typeof window !== 'undefined' ? window.localStorage : null
+    );
+    saveStateRef.current = nextState;
+    setSaveState(nextState);
+    soundFx.setMaxVolumeCap(clamped);
+    pcmStreamPlayer.setMaxVolumeCap(clamped);
+    voiceMimic.setMaxVolumeCap(clamped);
+  }, []);
+
+  const handleChangeCareNudgeFrequency = useCallback(
+    (careNudgeFrequency: CareNudgeFrequency) => {
+      const { nextState } = updateSmartAiSettingsAndPersist(
+        saveStateRef.current,
+        { careNudgeFrequency },
+        typeof window !== 'undefined' ? window.localStorage : null
+      );
+      saveStateRef.current = nextState;
+      setSaveState(nextState);
+      if (careNudgeFrequency === 'off') {
+        clearActiveNudge();
+      }
+    },
+    [clearActiveNudge]
+  );
+
+  const handleDevJumpRoom = useCallback(
+    (targetRoom: RoomScene) => {
+      soundFx.unlock();
+      dismissGuide();
+      clearActiveNudge();
+      clearEatingSequence();
+      clearPlayedToy();
+      setWaterOn(false);
+      setWandBubbles([]);
+      soundFx.stopWaterLoop();
+
+      if (targetRoom === 'night') {
+        bedtimeModeRef.current = true;
+        setBedtimeMode(true);
+        saveBedtimeMode(
+          true,
+          typeof window !== 'undefined' ? window.localStorage : null
+        );
+        setActiveMode('tickle');
+        setRoom('night');
+        triggerCue('yawn', 'sleepy');
+      } else {
+        bedtimeModeRef.current = false;
+        setBedtimeMode(false);
+        setStarGlowActive(false);
+        saveBedtimeMode(
+          false,
+          typeof window !== 'undefined' ? window.localStorage : null
+        );
+        const mappedMode: ActiveMode =
+          targetRoom === 'kitchen'
+            ? 'feed'
+            : targetRoom === 'bath'
+              ? 'bath'
+              : 'play';
+        setActiveMode(mappedMode);
+        setRoom(targetRoom);
+        triggerCue('wave', 'happy');
+      }
+      setShowParentControls(false);
+    },
+    [
+      clearActiveNudge,
+      clearEatingSequence,
+      clearPlayedToy,
+      dismissGuide,
+      triggerCue,
+    ]
+  );
+
+  const handleDevSwitchPet = useCallback(
+    (petId: PetId) => {
+      soundFx.unlock();
+      const petDef = MYSTERY_PET_CATALOG.find((p) => p.id === petId);
+      if (!petDef) return;
+      const cur = saveStateRef.current;
+      const unlockedPetIds = cur.unlockedPetIds.includes(petId)
+        ? cur.unlockedPetIds
+        : [...cur.unlockedPetIds, petId];
+      const nextState: PetSaveState = {
+        ...cur,
+        activePetId: petId,
+        petName: petDef.name,
+        unlockedPetIds,
+        lastSavedAt: Date.now(),
+      };
+      saveStateRef.current = nextState;
+      setSaveState(nextState);
+      clearActiveNudge();
+      setShowParentControls(false);
+      soundFx.playCelebrate();
+      triggerCue('jump_happy', 'excited');
+      setSpeechText(petDef.greeting);
+    },
+    [clearActiveNudge, triggerCue]
+  );
+
   // === PARENT EXIT / RESET ===
   const handleParentExitHold = () => {
     stopAllVoiceAndAudio();
@@ -3660,6 +3926,7 @@ export default function App() {
           parrotMicFallback={parrotMicFallback}
           tickleProgress={tickleProgress}
           petAnchoredCorner={stageClearance.anchoredCorner}
+          fullscreenLockEnabled={saveState.fullscreenLockEnabled}
           onSelectMode={handleSelectMode}
           onToggleParrotEcho={handleToggleParrotEcho}
           onReplayParrotEcho={handleReplayParrotEcho}
@@ -3831,12 +4098,24 @@ export default function App() {
           dailyAiCallCount={
             resolveDailyAiUsage(saveState, getTodayDateKey()).dailyAiCallCount
           }
+          fullscreenLockEnabled={saveState.fullscreenLockEnabled}
+          maxVolumeCap={saveState.maxVolumeCap}
+          careNudgeFrequency={saveState.careNudgeFrequency}
+          activeRoom={room}
+          activePetId={saveState.activePetId as PetId}
+          lastApiStatus={lastApiStatus}
+          lastApiLatencyMs={lastApiLatencyMs}
           isOnline={isOnline}
           onAddBonusCoins={handleDevAddBonusCoins}
           onChangeAiBrainTier={handleChangeAiBrainTier}
           onChangeAiVoiceMode={handleChangeAiVoiceMode}
           onChangeDailyAiCallCap={handleChangeDailyAiCallCap}
           onResetDailyAiCounter={handleResetDailyAiCounter}
+          onChangeFullscreenLock={handleChangeFullscreenLock}
+          onChangeMaxVolumeCap={handleChangeMaxVolumeCap}
+          onChangeCareNudgeFrequency={handleChangeCareNudgeFrequency}
+          onDevJumpRoom={handleDevJumpRoom}
+          onDevSwitchPet={handleDevSwitchPet}
           onClose={() => setShowParentControls(false)}
         />
       )}

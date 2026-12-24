@@ -13,10 +13,12 @@ import {
   sanitizePetName,
   validateStructuredReply,
 } from './src/game/petEngine.ts';
+import { extractPartialReplyText } from './src/game/smartAiRouter.ts';
 import type {
   CareMeters,
   PetEmotion,
   PetPromptContext,
+  PetStructuredReply,
 } from './src/game/petEngine.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -28,6 +30,7 @@ const isProduction = process.env.NODE_ENV === 'production';
 const ai = new GoogleGenAI({
   apiKey: process.env.GEMINI_API_KEY,
   httpOptions: {
+    timeout: 8000,
     headers: { 'User-Agent': 'aistudio-build' },
   },
 });
@@ -122,6 +125,99 @@ function normalizeMeters(raw?: Partial<CareMeters>): CareMeters {
   };
 }
 
+/**
+ * Resolve a valid thinking_level per Gemini model:
+ * - gemini-3.8-flash rejects "minimal" (HTTP 400); use "low" so toddler replies stream fast under 3.5s.
+ * - gemini-3.5-flash-lite supports "minimal" and "medium".
+ */
+function resolveThinkingLevelForModel(
+  model: string,
+  requested?: 'minimal' | 'medium'
+): 'minimal' | 'low' | 'medium' {
+  if (model === 'gemini-3.8-flash') {
+    return 'low';
+  }
+  return requested === 'medium' ? 'medium' : 'minimal';
+}
+
+function parseRawPetJson(rawText: string): unknown {
+  const trimmed = rawText.trim();
+  if (!trimmed) return {};
+  try {
+    return JSON.parse(trimmed);
+  } catch {
+    const jsonMatch = trimmed.match(/\{[\s\S]*\}/);
+    if (jsonMatch) {
+      try {
+        return JSON.parse(jsonMatch[0]);
+      } catch {
+        return {};
+      }
+    }
+    return {};
+  }
+}
+
+function buildCompactPromptRequest(body: ChatRequestBody) {
+  const petName = sanitizePetName(String(body.petName ?? 'Pip'));
+  const meters = normalizeMeters(body.meters);
+  const lastAction = String(body.lastAction ?? 'talking').slice(0, 80);
+  const userMessage = String(body.recentTranscript ?? body.message ?? '')
+    .trim()
+    .slice(0, 220);
+  const mode = body.mode === 'story' ? 'story' : 'chat';
+  const brainTier = body.aiBrainTier === 'flash' ? 'flash' : 'lite';
+  const model = ALLOWED_BRAIN_MODELS[brainTier];
+  const thinkingLevel = resolveThinkingLevelForModel(model, body.thinkingLevel);
+
+  const promptContext: PetPromptContext = {
+    petId: typeof body.petId === 'string' ? body.petId.slice(0, 24) : undefined,
+    species:
+      typeof body.species === 'string' ? body.species.slice(0, 32) : undefined,
+    room: typeof body.room === 'string' ? body.room.slice(0, 24) : undefined,
+    timeOfDay: body.timeOfDay === 'night' ? 'night' : 'day',
+    favoriteFood:
+      typeof body.favoriteItem === 'string'
+        ? body.favoriteItem.slice(0, 48)
+        : undefined,
+  };
+
+  const recentHistory = Array.isArray(body.history)
+    ? body.history
+        .slice(-6)
+        .map(
+          (h) =>
+            `${h.role === 'evie' ? 'E' : petName}:${String(h.text ?? '').slice(0, 140)}`
+        )
+        .join(' | ')
+    : '';
+
+  const roomTag = promptContext.room || 'living';
+  const timeTag = promptContext.timeOfDay || 'day';
+  const favTag = promptContext.favoriteFood
+    ? `;Fav=${promptContext.favoriteFood}`
+    : '';
+  const compactContext = `Room=${roomTag};Time=${timeTag}${favTag};Meters:H=${meters.hunger},Hap=${meters.happiness},E=${meters.energy},C=${meters.hygiene};Act=${lastAction};Msg=${
+    userMessage ||
+    (mode === 'story'
+      ? 'Tell a short silly riddle or tiny 2-sentence story'
+      : lastAction)
+  }`;
+
+  const promptText = recentHistory
+    ? `Prev:${recentHistory}\n${compactContext}`
+    : compactContext;
+
+  return {
+    petName,
+    meters,
+    model,
+    thinkingLevel,
+    systemInstruction: buildPetSystemPrompt(petName, promptContext),
+    promptText,
+  };
+}
+
 const TTS_MODELS = ['gemini-3.8-flash-lite-tts'] as const;
 
 type TtsModelId = (typeof TTS_MODELS)[number];
@@ -187,16 +283,47 @@ function setCachedWav(
   unaryWavCache.set(key, entry);
 }
 
+function isAllowedCorsOrigin(
+  origin: string | undefined,
+  req: Request,
+  allowedOrigins: Set<string>
+): boolean {
+  if (!origin) return false;
+  const normalized = origin.trim().replace(/\/+$/, '');
+  if (allowedOrigins.has(normalized)) return true;
+
+  // Allow same-host origins (e.g. AI Studio preview proxy or Cloud Run direct hosting)
+  try {
+    const parsedOrigin = new URL(normalized);
+    const reqHost = String(
+      req.headers['x-forwarded-host'] || req.headers.host || ''
+    )
+      .split(',')[0]
+      .trim()
+      .toLowerCase();
+    if (reqHost && parsedOrigin.host.toLowerCase() === reqHost) {
+      return true;
+    }
+  } catch {
+    return false;
+  }
+  return false;
+}
+
 async function startServer() {
   const app = express();
+  app.set('trust proxy', 1);
   app.use(express.json({ limit: '1mb' }));
 
   const allowedOrigins = new Set<string>([
+    'http://localhost:3000',
     'http://localhost:5173',
     'http://localhost:8080',
+    'https://evs-animal-game-api-vyt7eezuca-uc.a.run.app',
   ]);
-  if (process.env.ALLOWED_ORIGIN) {
-    for (const entry of process.env.ALLOWED_ORIGIN.split(',')) {
+  for (const envVar of [process.env.ALLOWED_ORIGIN, process.env.APP_URL]) {
+    if (!envVar) continue;
+    for (const entry of envVar.split(',')) {
       const normalized = entry.trim().replace(/\/+$/, '');
       if (normalized) allowedOrigins.add(normalized);
     }
@@ -204,11 +331,11 @@ async function startServer() {
 
   app.use((req: Request, res: Response, next: NextFunction) => {
     const origin = req.headers.origin;
-    if (origin && allowedOrigins.has(origin.replace(/\/+$/, ''))) {
+    if (isAllowedCorsOrigin(origin, req, allowedOrigins) && origin) {
       res.setHeader('Access-Control-Allow-Origin', origin);
       res.setHeader('Vary', 'Origin');
       res.setHeader('Access-Control-Allow-Methods', 'GET,POST,OPTIONS');
-      res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type,Accept');
     }
     if (req.method === 'OPTIONS') {
       res.sendStatus(204);
@@ -218,64 +345,23 @@ async function startServer() {
   });
 
   app.get('/api/health', (_req: Request, res: Response) => {
-    res.json({ ok: true, aiConfigured: Boolean(process.env.GEMINI_API_KEY) });
+    res.json({
+      ok: true,
+      aiConfigured: Boolean(process.env.GEMINI_API_KEY),
+      models: ALLOWED_BRAIN_MODELS,
+    });
   });
 
-  const buildFastReply = async (body: ChatRequestBody) => {
-    const petName = sanitizePetName(String(body.petName ?? 'Pip'));
-    const meters = normalizeMeters(body.meters);
-    const lastAction = String(body.lastAction ?? 'talking').slice(0, 80);
-    const userMessage = String(body.recentTranscript ?? body.message ?? '')
-      .trim()
-      .slice(0, 220);
-    const mode = body.mode === 'story' ? 'story' : 'chat';
-    const brainTier = body.aiBrainTier === 'flash' ? 'flash' : 'lite';
-    const model = ALLOWED_BRAIN_MODELS[brainTier];
-    const thinkingLevel =
-      body.thinkingLevel === 'medium' ? 'medium' : 'minimal';
-    const maxOutputTokens = thinkingLevel === 'medium' ? 220 : 140;
-
-    const promptContext: PetPromptContext = {
-      petId: typeof body.petId === 'string' ? body.petId.slice(0, 24) : undefined,
-      species:
-        typeof body.species === 'string' ? body.species.slice(0, 32) : undefined,
-      room: typeof body.room === 'string' ? body.room.slice(0, 24) : undefined,
-      timeOfDay: body.timeOfDay === 'night' ? 'night' : 'day',
-      favoriteFood:
-        typeof body.favoriteItem === 'string'
-          ? body.favoriteItem.slice(0, 48)
-          : undefined,
-    };
-
-    const recentHistory = Array.isArray(body.history)
-      ? body.history
-          .slice(-6)
-          .map(
-            (h) =>
-              `${h.role === 'evie' ? 'E' : petName}:${String(h.text ?? '').slice(0, 140)}`
-          )
-          .join(' | ')
-      : '';
-
-    const roomTag = promptContext.room || 'living';
-    const timeTag = promptContext.timeOfDay || 'day';
-    const favTag = promptContext.favoriteFood
-      ? `;Fav=${promptContext.favoriteFood}`
-      : '';
-    const compactContext = `Room=${roomTag};Time=${timeTag}${favTag};Meters:H=${meters.hunger},Hap=${meters.happiness},E=${meters.energy},C=${meters.hygiene};Act=${lastAction};Msg=${
-      userMessage ||
-      (mode === 'story'
-        ? 'Tell a short silly riddle or tiny 2-sentence story'
-        : lastAction)
-    }`;
-
-    const promptText = recentHistory
-      ? `Prev:${recentHistory}\n${compactContext}`
-      : compactContext;
+  const buildFastReply = async (
+    body: ChatRequestBody
+  ): Promise<{ reply: PetStructuredReply; model: string; latencyMs: number }> => {
+    const startedAt = Date.now();
+    const { meters, model, thinkingLevel, systemInstruction, promptText } =
+      buildCompactPromptRequest(body);
 
     const interaction = await ai.interactions.create({
       model,
-      system_instruction: buildPetSystemPrompt(petName, promptContext),
+      system_instruction: systemInstruction,
       input: promptText,
       store: false,
       response_format: {
@@ -285,22 +371,16 @@ async function startServer() {
       },
       generation_config: {
         thinking_level: thinkingLevel,
-        max_output_tokens: maxOutputTokens,
       },
     });
 
     const rawText = interaction.output_text?.trim() ?? '';
-    let parsed: unknown = {};
-    try {
-      parsed = JSON.parse(rawText);
-    } catch {
-      const jsonMatch = rawText.match(/\{[\s\S]*\}/);
-      if (jsonMatch) {
-        parsed = JSON.parse(jsonMatch[0]);
-      }
-    }
-
-    return validateStructuredReply(parsed, meters);
+    const parsed = parseRawPetJson(rawText);
+    return {
+      reply: validateStructuredReply(parsed, meters),
+      model,
+      latencyMs: Date.now() - startedAt,
+    };
   };
 
   app.post('/api/pet/chat', async (req: Request, res: Response) => {
@@ -313,8 +393,10 @@ async function startServer() {
     }
 
     try {
-      const validated = await buildFastReply((req.body ?? {}) as ChatRequestBody);
-      res.json(validated);
+      const { reply, model, latencyMs } = await buildFastReply(
+        (req.body ?? {}) as ChatRequestBody
+      );
+      res.json({ ...reply, model, latencyMs });
     } catch (err: unknown) {
       const message =
         err instanceof Error ? err.message : 'Unable to reach Gemini right now.';
@@ -333,8 +415,8 @@ async function startServer() {
     }
   });
 
-  // Ultra-fast single-request SSE turn: flushes structured JSON reply immediately,
-  // then streams 24kHz PCM audio chunks right away with zero extra round-trip.
+  // Ultra-fast SSE streaming turn: streams Gemini text tokens as partial_text
+  // so the UI and voice can start on the first sentence immediately, then streams 24kHz PCM audio.
   app.post('/api/pet/voice-turn', async (req: Request, res: Response) => {
     if (!process.env.GEMINI_API_KEY) {
       res.status(503).json({
@@ -344,9 +426,12 @@ async function startServer() {
       return;
     }
 
+    const startedAt = Date.now();
     const body = (req.body ?? {}) as ChatRequestBody & { includeVoice?: boolean };
     const includeVoice = body.includeVoice === true;
     const voice = resolveAllowedGeminiVoice(body.voice, body.petId);
+    const { meters, model, thinkingLevel, systemInstruction, promptText } =
+      buildCompactPromptRequest(body);
 
     res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
     res.setHeader('Cache-Control', 'no-cache, no-transform');
@@ -360,8 +445,70 @@ async function startServer() {
     };
 
     try {
-      const validated = await buildFastReply(body);
-      sendEvent('reply', validated);
+      let rawBuffer = '';
+      let lastPartialText = '';
+      let emittedFirstSentence = false;
+
+      const textStream = await ai.interactions.create({
+        model,
+        system_instruction: systemInstruction,
+        input: promptText,
+        store: false,
+        stream: true,
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: PET_RESPONSE_JSON_SCHEMA,
+        },
+        generation_config: {
+          thinking_level: thinkingLevel,
+        },
+      });
+
+      for await (const evt of textStream) {
+        if (res.writableEnded) break;
+        const delta = (
+          evt as {
+            delta?: { type?: string; text?: string };
+            interaction?: { output_text?: string };
+          }
+        ).delta;
+        if (delta?.type === 'text' && typeof delta.text === 'string' && delta.text) {
+          rawBuffer += delta.text;
+          const partial = extractPartialReplyText(rawBuffer);
+          const hasNewText =
+            partial.text.length > lastPartialText.length + 3 ||
+            (Boolean(partial.firstSentence) && !emittedFirstSentence);
+          if (partial.text && hasNewText) {
+            lastPartialText = partial.text;
+            if (partial.firstSentence) emittedFirstSentence = true;
+            sendEvent('partial_text', {
+              text: partial.text,
+              firstSentence: partial.firstSentence,
+              latencyMs: Date.now() - startedAt,
+              model,
+            });
+          }
+        } else if (
+          !rawBuffer &&
+          evt.event_type === 'interaction.completed'
+        ) {
+          const completedText = (
+            evt as { interaction?: { output_text?: string } }
+          ).interaction?.output_text;
+          if (typeof completedText === 'string' && completedText.trim()) {
+            rawBuffer = completedText;
+          }
+        }
+      }
+
+      const validated = validateStructuredReply(parseRawPetJson(rawBuffer), meters);
+      const replyLatencyMs = Date.now() - startedAt;
+      sendEvent('reply', {
+        ...validated,
+        model,
+        latencyMs: replyLatencyMs,
+      });
 
       if (includeVoice && validated.replyText) {
         const style = buildTtsSpeechStyle(
@@ -372,11 +519,11 @@ async function startServer() {
         const candidates = getAvailableTtsModels();
         let streamedAnyAudio = false;
 
-        for (const model of candidates) {
+        for (const ttsModel of candidates) {
           if (res.writableEnded) break;
           try {
             const ttsStream = await audioAi.interactions.create({
-              model,
+              model: ttsModel,
               input: [
                 {
                   type: 'text',
@@ -416,11 +563,11 @@ async function startServer() {
             if (streamedAnyAudio) break;
           } catch (ttsErr: unknown) {
             if (isRateLimitError(ttsErr)) {
-              markTtsRateLimited(model, ttsErr);
+              markTtsRateLimited(ttsModel, ttsErr);
               continue;
             }
             console.warn(
-              `[api/pet/voice-turn] ${model} unavailable, switching to browser speech:`,
+              `[api/pet/voice-turn] ${ttsModel} unavailable, switching to browser speech:`,
               ttsErr instanceof Error ? ttsErr.message : String(ttsErr)
             );
             break;
@@ -434,7 +581,7 @@ async function startServer() {
         }
       }
 
-      sendEvent('done', { ok: true });
+      sendEvent('done', { ok: true, latencyMs: Date.now() - startedAt });
       res.end();
     } catch (err: unknown) {
       const message =
@@ -449,7 +596,7 @@ async function startServer() {
       }
       console.error('[api/pet/voice-turn] error:', message);
       sendEvent('error', {
-        error: 'Pip got a little tongue-tied! Tap the mic to try again.',
+        error: 'Pip got a little tongue-tied! Try talking again.',
       });
       res.end();
     }

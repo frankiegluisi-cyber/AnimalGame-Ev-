@@ -164,9 +164,11 @@ export const MYSTERY_PET_CATALOG: readonly MysteryPetDef[] = [
 
 export type AiBrainTier = 'off' | 'lite' | 'flash';
 export type AiVoiceMode = 'browser' | 'gemini_tts';
-export type DailyAiCallCap = 50 | 100 | 200;
+export type DailyAiCallCap = 25 | 50 | 100 | 200;
+export type CareNudgeFrequency = 'normal' | 'rarely' | 'off';
 
 export const ALLOWED_DAILY_AI_CAPS: readonly DailyAiCallCap[] = [
+  25,
   50,
   100,
   200,
@@ -393,6 +395,9 @@ export interface PetSaveState {
   dailyAiCallCap: DailyAiCallCap;
   dailyAiCallCount: number;
   dailyAiCallDate: string;
+  fullscreenLockEnabled: boolean;
+  maxVolumeCap: number;
+  careNudgeFrequency: CareNudgeFrequency;
   totalInteractions: number;
   lastSavedAt: number;
 }
@@ -769,6 +774,9 @@ export function createInitialSaveState(now = Date.now()): PetSaveState {
     dailyAiCallCap: 100,
     dailyAiCallCount: 0,
     dailyAiCallDate: getTodayDateKey(new Date(now)),
+    fullscreenLockEnabled: true,
+    maxVolumeCap: 0.85,
+    careNudgeFrequency: 'normal',
     totalInteractions: 0,
     lastSavedAt: now,
   };
@@ -851,11 +859,29 @@ export function migratePetSaveState(
       : 'browser';
 
   const dailyAiCallCap: DailyAiCallCap =
+    parsed.dailyAiCallCap === 25 ||
     parsed.dailyAiCallCap === 50 ||
     parsed.dailyAiCallCap === 100 ||
     parsed.dailyAiCallCap === 200
       ? parsed.dailyAiCallCap
       : 100;
+
+  const fullscreenLockEnabled =
+    typeof parsed.fullscreenLockEnabled === 'boolean'
+      ? parsed.fullscreenLockEnabled
+      : true;
+
+  const maxVolumeCap =
+    typeof parsed.maxVolumeCap === 'number' && Number.isFinite(parsed.maxVolumeCap)
+      ? Math.round(Math.max(0.2, Math.min(1, parsed.maxVolumeCap)) * 100) / 100
+      : 0.85;
+
+  const careNudgeFrequency: CareNudgeFrequency =
+    parsed.careNudgeFrequency === 'normal' ||
+    parsed.careNudgeFrequency === 'rarely' ||
+    parsed.careNudgeFrequency === 'off'
+      ? parsed.careNudgeFrequency
+      : 'normal';
 
   const todayKey = getTodayDateKey(new Date(now));
   const sameDay = parsed.dailyAiCallDate === todayKey;
@@ -906,6 +932,9 @@ export function migratePetSaveState(
     dailyAiCallCap,
     dailyAiCallCount,
     dailyAiCallDate,
+    fullscreenLockEnabled,
+    maxVolumeCap,
+    careNudgeFrequency,
     totalInteractions:
       typeof parsed.totalInteractions === 'number' &&
       Number.isFinite(parsed.totalInteractions)
@@ -1306,7 +1335,7 @@ VOICE & PERSONALITY
 - Avoid markdown, emojis, stage directions, or asterisks inside "replyText" (put feelings and actions in "emotion" and "animationCue" instead).
 
 UI & INTERACTION AWARENESS
-- Evie talks to you by tapping the big center microphone button once and speaking, and it automatically resets after each new voice reply. If she seems quiet or unsure how to talk, gently invite her to tap the big center button.
+- Evie talks to you naturally hands-free anytime, or can tap Echo to hear you repeat her voice back in a silly cartoon tone.
 - The game runs in a locked full-screen mode designed for toddlers. Exiting requires a parent to press and hold the corner X button for 1.8 seconds; never suggest tapping outside the game, swiping away, or closing the app.
 - The care controls focus on simple, intuitive actions: Feeding, Washing, Bathing, Sleeping, and Playing.
 
@@ -1617,29 +1646,4 @@ export function createMemoryDeck(rng: () => number = Math.random): MemoryCard[] 
     [pairs[i], pairs[j]] = [pairs[j], pairs[i]];
   }
   return pairs;
-}
-
-export function getActivityDisplayLabel(activity: SuggestedActivity): string {
-  switch (activity) {
-    case 'feed':
-      return 'Grab a Snack';
-    case 'wash':
-      return 'Quick Wash';
-    case 'bath':
-      return 'Bubble Bath';
-    case 'nap':
-      return 'Cozy Sleep';
-    case 'play':
-      return 'Play Time';
-    case 'bubble_pop':
-      return 'Play Bubble Pop';
-    case 'memory_match':
-      return 'Play Memory Match';
-    case 'rhythm_dance':
-      return 'Rhythm Dance';
-    case 'story':
-      return 'Story & Riddle';
-    default:
-      return '';
-  }
 }

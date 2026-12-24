@@ -1,12 +1,23 @@
 class SoundEngine {
   private ctx: AudioContext | null = null;
   private masterGainNode: GainNode | null = null;
+  private compressorNode: DynamicsCompressorNode | null = null;
   private muted = false;
+  private maxVolumeCap = 0.85;
   private ducked = false;
   private duckMode: 'record' | 'playback' = 'playback';
   private waterTimer: number | null = null;
   private waterNoiseSource: AudioBufferSourceNode | null = null;
   private waterGainNode: GainNode | null = null;
+
+  private computeTargetGain(): number {
+    if (this.ducked) {
+      return this.duckMode === 'record'
+        ? 0.0001
+        : Math.max(0.02, 0.14 * this.maxVolumeCap);
+    }
+    return this.maxVolumeCap;
+  }
 
   private ensureContext(): AudioContext | null {
     if (this.muted || typeof window === 'undefined') return null;
@@ -20,12 +31,20 @@ class SoundEngine {
     }
     if (!this.masterGainNode && this.ctx) {
       const master = this.ctx.createGain();
-      master.gain.value = this.ducked
-        ? this.duckMode === 'record'
-          ? 0.0001
-          : 0.14
-        : 1.0;
-      master.connect(this.ctx.destination);
+      master.gain.value = this.computeTargetGain();
+      if (typeof this.ctx.createDynamicsCompressor === 'function') {
+        const comp = this.ctx.createDynamicsCompressor();
+        comp.threshold.value = -16;
+        comp.knee.value = 18;
+        comp.ratio.value = 4;
+        comp.attack.value = 0.005;
+        comp.release.value = 0.14;
+        master.connect(comp);
+        comp.connect(this.ctx.destination);
+        this.compressorNode = comp;
+      } else {
+        master.connect(this.ctx.destination);
+      }
       this.masterGainNode = master;
     }
     if (this.ctx.state === 'suspended') {
@@ -53,6 +72,26 @@ class SoundEngine {
     return this.muted;
   }
 
+  public setMaxVolumeCap(cap: number): void {
+    const safeCap = Number.isFinite(cap) ? Math.max(0.2, Math.min(1, cap)) : 0.85;
+    this.maxVolumeCap = safeCap;
+    if (!this.ctx || !this.masterGainNode || this.muted) return;
+    try {
+      const now = this.ctx.currentTime;
+      this.masterGainNode.gain.cancelScheduledValues(now);
+      this.masterGainNode.gain.setValueAtTime(
+        Math.max(0.0001, this.masterGainNode.gain.value),
+        now
+      );
+      this.masterGainNode.gain.linearRampToValueAtTime(
+        this.computeTargetGain(),
+        now + 0.06
+      );
+    } catch {
+      // Ignore gain ramp errors
+    }
+  }
+
   public setAudioDucked(
     ducked: boolean,
     mode: 'record' | 'playback' = 'record'
@@ -65,7 +104,7 @@ class SoundEngine {
     if (!this.ctx || !this.masterGainNode || this.muted) return;
     try {
       const now = this.ctx.currentTime;
-      const targetGain = ducked ? (mode === 'record' ? 0.0001 : 0.14) : 1.0;
+      const targetGain = this.computeTargetGain();
       const rampSec = ducked ? (mode === 'record' ? 0.04 : 0.06) : 0.14;
       this.masterGainNode.gain.cancelScheduledValues(now);
       this.masterGainNode.gain.setValueAtTime(
@@ -178,13 +217,6 @@ class SoundEngine {
 
   public playSnapBack(): void {
     this.playTone(340, 0.09, 'sine', 0.07, 0, 220);
-  }
-
-  public playLullaby(): void {
-    const notes = [523, 440, 392];
-    notes.forEach((n, idx) => {
-      this.playTone(n, 0.35, 'sine', 0.08, idx * 0.22);
-    });
   }
 
   /** Gentle synthesized music-box chime + soft low-pass "hush" for Bedtime Wind-Down Mode. */
@@ -306,16 +338,6 @@ class SoundEngine {
     this.playBoing();
     this.playTone(659, 0.14, 'sine', 0.1, 0.08, 988);
     this.playTone(1046, 0.18, 'triangle', 0.1, 0.18);
-  }
-
-  public playCuckooChime(): void {
-    this.playTone(784, 0.11, 'triangle', 0.1, 0);
-    this.playTone(659, 0.16, 'sine', 0.1, 0.13);
-  }
-
-  public playBirdChirp(): void {
-    this.playTone(1180, 0.08, 'sine', 0.09, 0, 1560);
-    this.playTone(1320, 0.09, 'sine', 0.09, 0.11, 1760);
   }
 
   public playDuckQuack(): void {

@@ -90,6 +90,11 @@ export class VoiceMimicEngine {
   private workletNode: AudioWorkletNode | null = null;
   private activePreset: SpeciesEchoPreset = getSpeciesEchoPreset('pip');
   private playbackRate: number = VOICE_MIMIC_CONFIG.playbackRate;
+  private maxVolumeCap = 0.85;
+
+  public setMaxVolumeCap(cap: number): void {
+    this.maxVolumeCap = Number.isFinite(cap) ? Math.max(0.2, Math.min(1, cap)) : 0.85;
+  }
 
   public setPlaybackRate(rate?: number): void {
     this.playbackRate = resolveMimicPlaybackRate(rate);
@@ -654,7 +659,7 @@ export class VoiceMimicEngine {
     dryGain.gain.value = 1.05;
 
     const masterOut = ctx.createGain();
-    masterOut.gain.value = 1.0;
+    masterOut.gain.value = this.maxVolumeCap;
 
     const analyser = ctx.createAnalyser();
     analyser.fftSize = 256;

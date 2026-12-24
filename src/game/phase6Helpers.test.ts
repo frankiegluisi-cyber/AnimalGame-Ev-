@@ -10,6 +10,7 @@ import {
   cancelPressHold,
   createIdlePressHold,
   evaluatePressHold,
+  exitDocumentFullscreen,
   getBedtimeActivityReaction,
   getFullscreenElement,
   getPetStageClearance,
@@ -18,10 +19,12 @@ import {
   grantBonusCoinsAndPersist,
   isFullscreenSupported,
   loadBedtimeMode,
+  requestDocumentFullscreen,
   resolveRoomScene,
   saveBedtimeMode,
   startPressHold,
   toggleBedtimeMode,
+  updateSmartAiSettingsAndPersist,
 } from './phase6Helpers';
 
 function createMockStorage() {
@@ -154,9 +157,38 @@ test('Tap-Back toy reactions return boing for bouncy ball, hug/hearts for plushi
   assert.equal(ring.particleBurst, 'confetti');
 });
 
-test('Fullscreen helpers degrade gracefully when document or Fullscreen API is unavailable', () => {
+test('Fullscreen helpers degrade gracefully and Parent settings persist under evie_pip_virtual_pet_save_v1', async () => {
   assert.equal(isFullscreenSupported(null), false);
   assert.equal(getFullscreenElement(null), null);
+  assert.equal(await requestDocumentFullscreen(null), false);
+  assert.equal(await exitDocumentFullscreen(null), false);
+
+  const storage = createMockStorage();
+  const init = createInitialSaveState(1000);
+  const { nextState, persisted } = updateSmartAiSettingsAndPersist(
+    init,
+    {
+      aiBrainTier: 'flash',
+      dailyAiCallCap: 25,
+      fullscreenLockEnabled: false,
+      maxVolumeCap: 0.65,
+      careNudgeFrequency: 'off',
+    },
+    storage,
+    2000
+  );
+  assert.equal(persisted, true);
+  assert.equal(nextState.fullscreenLockEnabled, false);
+  assert.equal(nextState.maxVolumeCap, 0.65);
+  assert.equal(nextState.careNudgeFrequency, 'off');
+
+  const raw = storage.getItem(PET_SAVE_STORAGE_KEY);
+  assert.ok(raw);
+  const loaded = migratePetSaveState(JSON.parse(raw));
+  assert.equal(loaded.fullscreenLockEnabled, false);
+  assert.equal(loaded.maxVolumeCap, 0.65);
+  assert.equal(loaded.careNudgeFrequency, 'off');
+  assert.equal(loaded.dailyAiCallCap, 25);
 });
 
 test('Time-of-day activity switch surfaces distinct Daytime modes vs Nighttime bedtime activities', () => {

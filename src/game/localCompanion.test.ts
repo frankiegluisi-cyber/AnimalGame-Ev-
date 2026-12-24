@@ -190,19 +190,65 @@ test('computeExpressiveProsody maps emotions into target ranges with micro-varia
   assert.ok(longParts.length >= 2);
 });
 
-test('evaluateGentleNudge respects 90s cooldown, 25s post-speech quiet window, and single-suggestion behavior', () => {
+test('evaluateGentleNudge respects 120s cooldown, 30s post-speech quiet window, nudgeFrequency modes, and single-suggestion behavior', () => {
   const feedMs = pickRandomNudgeIntervalMs(NUDGE_FEED_MIN_MS, NUDGE_FEED_MAX_MS, () => 0.5);
   const bathMs = pickRandomNudgeIntervalMs(NUDGE_BATH_MIN_MS, NUDGE_BATH_MAX_MS, () => 0.5);
-  assert.equal(feedMs, 112_500);
-  assert.equal(bathMs, 142_500);
-  assert.equal(NUDGE_COOLDOWN_MS, 90_000);
-  assert.equal(NUDGE_QUIET_AFTER_SPEECH_MS, 25_000);
+  assert.equal(feedMs, 142_500);
+  assert.equal(bathMs, 172_500);
+  assert.equal(NUDGE_COOLDOWN_MS, 120_000);
+  assert.equal(NUDGE_QUIET_AFTER_SPEECH_MS, 30_000);
   assert.equal(NUDGE_AUTO_FADE_MS, 7_000);
+
+  // Off frequency -> never triggers
+  assert.equal(
+    evaluateGentleNudge({
+      now: 500_000,
+      lastFedAt: 0,
+      lastBathedAt: 0,
+      lastNudgeAt: 0,
+      feedIntervalMs: feedMs,
+      bathIntervalMs: bathMs,
+      isIdle: true,
+      activeNudge: null,
+      nudgeFrequency: 'off',
+    }),
+    null
+  );
+
+  // Rarely frequency doubles intervals -> suppresses at 160s, allows at 360s
+  assert.equal(
+    evaluateGentleNudge({
+      now: 160_000,
+      lastFedAt: 0,
+      lastBathedAt: 0,
+      lastNudgeAt: 0,
+      feedIntervalMs: feedMs,
+      bathIntervalMs: bathMs,
+      isIdle: true,
+      activeNudge: null,
+      nudgeFrequency: 'rarely',
+    }),
+    null
+  );
+  assert.equal(
+    evaluateGentleNudge({
+      now: 360_000,
+      lastFedAt: 0,
+      lastBathedAt: 200_000,
+      lastNudgeAt: 0,
+      feedIntervalMs: feedMs,
+      bathIntervalMs: bathMs,
+      isIdle: true,
+      activeNudge: null,
+      nudgeFrequency: 'rarely',
+    }),
+    'hungry'
+  );
 
   // Not idle -> never triggers
   assert.equal(
     evaluateGentleNudge({
-      now: 200_000,
+      now: 250_000,
       lastFedAt: 0,
       lastBathedAt: 0,
       lastNudgeAt: 0,
@@ -217,7 +263,7 @@ test('evaluateGentleNudge respects 90s cooldown, 25s post-speech quiet window, a
   // Active suggestion already showing -> never triggers a second overlapping suggestion
   assert.equal(
     evaluateGentleNudge({
-      now: 200_000,
+      now: 250_000,
       lastFedAt: 0,
       lastBathedAt: 0,
       lastNudgeAt: 0,
@@ -232,7 +278,7 @@ test('evaluateGentleNudge respects 90s cooldown, 25s post-speech quiet window, a
   // User currently speaking -> never triggers
   assert.equal(
     evaluateGentleNudge({
-      now: 200_000,
+      now: 250_000,
       lastFedAt: 0,
       lastBathedAt: 0,
       lastNudgeAt: 0,
@@ -245,10 +291,10 @@ test('evaluateGentleNudge respects 90s cooldown, 25s post-speech quiet window, a
     null
   );
 
-  // Within 25s post-speech quiet window -> never triggers
+  // Within 30s post-speech quiet window -> never triggers
   assert.equal(
     evaluateGentleNudge({
-      now: 200_000,
+      now: 250_000,
       lastFedAt: 0,
       lastBathedAt: 0,
       lastNudgeAt: 0,
@@ -256,18 +302,18 @@ test('evaluateGentleNudge respects 90s cooldown, 25s post-speech quiet window, a
       bathIntervalMs: bathMs,
       isIdle: true,
       activeNudge: null,
-      lastSpeechOrReplyAt: 200_000 - (NUDGE_QUIET_AFTER_SPEECH_MS - 1000),
+      lastSpeechOrReplyAt: 250_000 - (NUDGE_QUIET_AFTER_SPEECH_MS - 1000),
     }),
     null
   );
 
-  // Within 90s cooldown -> never triggers
+  // Within 120s cooldown -> never triggers
   assert.equal(
     evaluateGentleNudge({
-      now: 200_000,
+      now: 250_000,
       lastFedAt: 0,
       lastBathedAt: 0,
-      lastNudgeAt: 200_000 - (NUDGE_COOLDOWN_MS - 1000),
+      lastNudgeAt: 250_000 - (NUDGE_COOLDOWN_MS - 1000),
       feedIntervalMs: feedMs,
       bathIntervalMs: bathMs,
       isIdle: true,
@@ -279,15 +325,15 @@ test('evaluateGentleNudge respects 90s cooldown, 25s post-speech quiet window, a
   // Hungry due first after quiet window & interval elapse
   assert.equal(
     evaluateGentleNudge({
-      now: 120_000,
+      now: 160_000,
       lastFedAt: 0,
-      lastBathedAt: 40_000,
+      lastBathedAt: 60_000,
       lastNudgeAt: 0,
       feedIntervalMs: feedMs,
       bathIntervalMs: bathMs,
       isIdle: true,
       activeNudge: null,
-      lastSpeechOrReplyAt: 90_000,
+      lastSpeechOrReplyAt: 120_000,
     }),
     'hungry'
   );
@@ -295,8 +341,8 @@ test('evaluateGentleNudge respects 90s cooldown, 25s post-speech quiet window, a
   // Bath due when recently fed
   assert.equal(
     evaluateGentleNudge({
-      now: 160_000,
-      lastFedAt: 150_000,
+      now: 200_000,
+      lastFedAt: 190_000,
       lastBathedAt: 0,
       lastNudgeAt: 0,
       feedIntervalMs: feedMs,
@@ -310,10 +356,10 @@ test('evaluateGentleNudge respects 90s cooldown, 25s post-speech quiet window, a
   // Alternates away from lastNudgeKind when both are due
   assert.equal(
     evaluateGentleNudge({
-      now: 300_000,
+      now: 400_000,
       lastFedAt: 0,
       lastBathedAt: 0,
-      lastNudgeAt: 150_000,
+      lastNudgeAt: 200_000,
       feedIntervalMs: feedMs,
       bathIntervalMs: bathMs,
       isIdle: true,

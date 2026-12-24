@@ -4,6 +4,7 @@ import { createInitialSaveState } from './petEngine.ts';
 import {
   buildCompactSmartAiPayload,
   executeSmartAiJsonWithFallback,
+  extractPartialReplyText,
   incrementDailyAiUsage,
   resetDailyAiUsage,
   resolveDailyAiUsage,
@@ -40,7 +41,7 @@ test('shouldInvokeSmartAi blocks immediately when tier is off, offline, or daily
   assert.equal(offline.invoke, false);
   assert.equal(offline.reason, 'offline');
 
-  for (const cap of [50, 100, 200] as const) {
+  for (const cap of [25, 50, 100, 200] as const) {
     const capped = shouldInvokeSmartAi(
       { kind: 'speech', transcript: 'Why is the sky blue?' },
       { ...BASE_SETTINGS, dailyAiCallCap: cap, dailyAiCallCount: cap },
@@ -90,8 +91,8 @@ test('shouldInvokeSmartAi enforces daily date rollover, VAD gate, cooldowns, and
   assert.equal(singleWord.invoke, false);
   assert.equal(singleWord.reason, 'routine_local');
 
-  // 1-word toddler answers DO invoke Smart AI when hasRecentConversation is true
-  for (const answer of ['Purple', 'Pizza', 'Dinosaur', 'Yes']) {
+  // 1-word toddler answers DO invoke Smart AI when hasRecentConversation or isActiveTurn is true
+  for (const answer of ['yes', 'no', 'hi', 'red', 'apple', 'more', 'sleepy', 'bunny', 'Purple']) {
     const replyTurn = shouldInvokeSmartAi(
       {
         kind: 'speech',
@@ -105,6 +106,20 @@ test('shouldInvokeSmartAi enforces daily date rollover, VAD gate, cooldowns, and
     );
     assert.equal(replyTurn.invoke, true);
     assert.equal(replyTurn.reason, 'ok');
+
+    const activeTurn = shouldInvokeSmartAi(
+      {
+        kind: 'speech',
+        transcript: answer,
+        speechGateConfirmed: true,
+        isActiveTurn: true,
+      },
+      BASE_SETTINGS,
+      true,
+      10_000
+    );
+    assert.equal(activeTurn.invoke, true);
+    assert.equal(activeTurn.reason, 'ok');
   }
 
   const repeatProp = shouldInvokeSmartAi(
@@ -290,4 +305,24 @@ test('executeSmartAiJsonWithFallback falls back silently on offline, timeout, HT
   assert.equal(okRes.source, 'ai');
   assert.equal(okRes.reply.replyText, 'Hello from Gemini!');
   assert.equal(okRes.reply.coinBonus, 5);
+});
+
+test('extractPartialReplyText incrementally extracts text and firstSentence from streaming JSON', () => {
+  assert.deepEqual(extractPartialReplyText('{"emo'), {
+    text: '',
+    firstSentence: null,
+    complete: false,
+  });
+
+  const mid = extractPartialReplyText('{"replyText":"Yum-yum! I love crisp');
+  assert.equal(mid.text, 'Yum-yum! I love crisp');
+  assert.equal(mid.firstSentence, 'Yum-yum!');
+  assert.equal(mid.complete, false);
+
+  const done = extractPartialReplyText(
+    '{"replyText":"Yum-yum! I love crispy apples!","emotion":"happy"}'
+  );
+  assert.equal(done.text, 'Yum-yum! I love crispy apples!');
+  assert.equal(done.firstSentence, 'Yum-yum!');
+  assert.equal(done.complete, true);
 });

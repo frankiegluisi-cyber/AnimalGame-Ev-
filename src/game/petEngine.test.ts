@@ -147,7 +147,7 @@ test('sanitizePetName and buildPetSystemPrompt inject custom pet names and toddl
 
   const prompt = buildPetSystemPrompt('Mochi');
   assert.ok(prompt.includes('You are Mochi, Evie'));
-  assert.ok(prompt.includes('tapping the big center microphone button'));
+  assert.ok(prompt.includes('hands-free'));
   assert.ok(prompt.includes('1.8 seconds'));
   assert.ok(prompt.includes('STRICT CHILD SAFETY & PRIVACY RULES'));
 });
@@ -483,21 +483,30 @@ test('migratePetSaveState preserves and validates Smart AI tier, voice mode, dai
   assert.equal(legacy.dailyAiCallCap, 100);
   assert.equal(legacy.dailyAiCallCount, 0);
   assert.equal(legacy.dailyAiCallDate, '2026-12-23');
+  assert.equal(legacy.fullscreenLockEnabled, true);
+  assert.equal(legacy.maxVolumeCap, 0.85);
+  assert.equal(legacy.careNudgeFrequency, 'normal');
 
   const sameDay = migratePetSaveState(
     {
       aiBrainTier: 'flash',
       aiVoiceMode: 'gemini_tts',
-      dailyAiCallCap: 200,
-      dailyAiCallCount: 37,
+      dailyAiCallCap: 25,
+      dailyAiCallCount: 12,
       dailyAiCallDate: '2026-12-23',
+      fullscreenLockEnabled: false,
+      maxVolumeCap: 0.6,
+      careNudgeFrequency: 'rarely',
     },
     nowDay1
   );
   assert.equal(sameDay.aiBrainTier, 'flash');
   assert.equal(sameDay.aiVoiceMode, 'gemini_tts');
-  assert.equal(sameDay.dailyAiCallCap, 200);
-  assert.equal(sameDay.dailyAiCallCount, 37);
+  assert.equal(sameDay.dailyAiCallCap, 25);
+  assert.equal(sameDay.dailyAiCallCount, 12);
+  assert.equal(sameDay.fullscreenLockEnabled, false);
+  assert.equal(sameDay.maxVolumeCap, 0.6);
+  assert.equal(sameDay.careNudgeFrequency, 'rarely');
 
   // Next day automatically rolls over count to 0
   const nextDay = migratePetSaveState(sameDay, nowDay2);
@@ -512,6 +521,8 @@ test('migratePetSaveState preserves and validates Smart AI tier, voice mode, dai
       dailyAiCallCap: 9999,
       dailyAiCallCount: -5,
       dailyAiCallDate: '2026-12-23',
+      maxVolumeCap: 0.05,
+      careNudgeFrequency: 'spam',
     },
     nowDay1
   );
@@ -519,10 +530,13 @@ test('migratePetSaveState preserves and validates Smart AI tier, voice mode, dai
   assert.equal(sanitized.aiVoiceMode, 'browser');
   assert.equal(sanitized.dailyAiCallCap, 100);
   assert.equal(sanitized.dailyAiCallCount, 0);
+  assert.equal(sanitized.maxVolumeCap, 0.2);
+  assert.equal(sanitized.careNudgeFrequency, 'normal');
 });
 
-test('resolveAllowedGeminiVoice validates all 6 voices and falls back safely to pet default or Puck', () => {
+test('resolveAllowedGeminiVoice validates all 6 voices and keeps Clover off Charon onto warm Aoede', () => {
   assert.equal(getPetVoiceProfile('clover').geminiVoiceName, 'Aoede');
+  assert.notEqual(getPetVoiceProfile('clover').geminiVoiceName, 'Charon');
   assert.equal(resolveAllowedGeminiVoice(undefined, 'clover'), 'Aoede');
   assert.equal(resolveAllowedGeminiVoice('Leda', 'pip'), 'Leda');
   assert.equal(resolveAllowedGeminiVoice('Charon', 'clover'), 'Charon');

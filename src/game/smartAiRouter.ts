@@ -37,6 +37,7 @@ export interface SmartAiEvent {
   actionLabel?: string;
   speechGateConfirmed?: boolean;
   hasRecentConversation?: boolean;
+  isActiveTurn?: boolean;
   isRepeat?: boolean;
 }
 
@@ -154,6 +155,18 @@ export function isOpenEndedSpeechPrompt(transcript: string): boolean {
   return words.length >= 4;
 }
 
+const SHORT_TODDLER_ANSWER_RE =
+  /^(yes|yeah|yep|yup|no|nope|hi|hey|hello|more|again|please|sleepy|tired|hungry|yummy|red|blue|green|yellow|pink|purple|orange|apple|cupcake|waffle|milk|banana|berry|carrot|cookie|pizza|dog|puppy|cat|kitty|bunny|fox|panda|otter|unicorn|duck|dino|dinosaur|bear|lion|frog|star|moon|sun|ball|bath|bubbles|book|story)$/i;
+
+export function isShortToddlerAnswer(transcript: string): boolean {
+  const cleaned = transcript
+    .trim()
+    .replace(/^[.,!?"']+|[.,!?"']+$/g, '')
+    .trim();
+  if (!cleaned) return false;
+  return SHORT_TODDLER_ANSWER_RE.test(cleaned);
+}
+
 export function isRoutineSingleWordSpeech(transcript: string): boolean {
   const cleaned = transcript
     .trim()
@@ -165,6 +178,59 @@ export function isRoutineSingleWordSpeech(transcript: string): boolean {
   }
   const words = cleaned.split(/\s+/).filter(Boolean);
   return words.length <= 1;
+}
+
+/**
+ * Incrementally extracts the readable `replyText` value from a streaming JSON buffer
+ * so the UI caption and first-sentence audio can start as soon as text arrives.
+ */
+export function extractPartialReplyText(jsonBuffer: string): {
+  text: string;
+  complete: boolean;
+  firstSentence: string | null;
+} {
+  const keyMatch = /"replyText"\s*:\s*"/.exec(jsonBuffer);
+  if (!keyMatch) {
+    return { text: '', complete: false, firstSentence: null };
+  }
+  let idx = keyMatch.index + keyMatch[0].length;
+  let out = '';
+  let complete = false;
+  while (idx < jsonBuffer.length) {
+    const ch = jsonBuffer[idx];
+    if (ch === '\\') {
+      if (idx + 1 >= jsonBuffer.length) break;
+      const next = jsonBuffer[idx + 1];
+      if (next === 'n') out += ' ';
+      else if (next === '"' || next === '\\' || next === '/') out += next;
+      else if (next === 'u' && idx + 5 < jsonBuffer.length) {
+        const hex = jsonBuffer.slice(idx + 2, idx + 6);
+        const code = Number.parseInt(hex, 16);
+        if (Number.isFinite(code)) out += String.fromCharCode(code);
+        idx += 4;
+      }
+      idx += 2;
+      continue;
+    }
+    if (ch === '"') {
+      complete = true;
+      break;
+    }
+    out += ch;
+    idx += 1;
+  }
+
+  const cleaned = out.replace(/[*_`~]/g, '').replace(/\s+/g, ' ').trim();
+  let firstSentence: string | null = null;
+  if (cleaned) {
+    const sentMatch = cleaned.match(/^(.+?[.!?])(?:\s|$)/);
+    if (sentMatch && sentMatch[1].length >= 4) {
+      firstSentence = sentMatch[1].trim();
+    } else if (complete) {
+      firstSentence = cleaned;
+    }
+  }
+  return { text: cleaned, complete, firstSentence };
 }
 
 export function shouldInvokeSmartAi(
@@ -220,7 +286,10 @@ export function shouldInvokeSmartAi(
     ) {
       return deny('cooldown');
     }
-    if (!event.hasRecentConversation && isRoutineSingleWordSpeech(transcript)) {
+    const inConversation = Boolean(
+      event.hasRecentConversation || event.isActiveTurn
+    );
+    if (!inConversation && isRoutineSingleWordSpeech(transcript)) {
       return deny('routine_local');
     }
     thinkingLevel = isOpenEndedSpeechPrompt(transcript)

@@ -109,6 +109,9 @@ export function updateSmartAiSettingsAndPersist(
       | 'dailyAiCallCap'
       | 'dailyAiCallCount'
       | 'dailyAiCallDate'
+      | 'fullscreenLockEnabled'
+      | 'maxVolumeCap'
+      | 'careNudgeFrequency'
     >
   >,
   storage?: Pick<Storage, 'setItem'> | null,
@@ -204,29 +207,18 @@ export function getFullscreenElement(doc?: Document | null): Element | null {
   return targetDoc.fullscreenElement ?? wDoc.webkitFullscreenElement ?? null;
 }
 
-export async function toggleDocumentFullscreen(
+export async function requestDocumentFullscreen(
   doc?: Document | null
 ): Promise<boolean> {
   const targetDoc =
     doc ?? (typeof document !== 'undefined' ? document : null);
   if (!targetDoc || !isFullscreenSupported(targetDoc)) return false;
+  if (getFullscreenElement(targetDoc)) return true;
 
-  const wDoc = targetDoc as WebkitDocument;
-  const activeEl = getFullscreenElement(targetDoc);
+  const root = targetDoc.documentElement as WebkitHTMLElement | null;
+  if (!root) return false;
 
   try {
-    if (activeEl) {
-      if (typeof targetDoc.exitFullscreen === 'function') {
-        await targetDoc.exitFullscreen();
-      } else if (typeof wDoc.webkitExitFullscreen === 'function') {
-        await wDoc.webkitExitFullscreen();
-      }
-      return Boolean(getFullscreenElement(targetDoc));
-    }
-
-    const root = targetDoc.documentElement as WebkitHTMLElement | null;
-    if (!root) return false;
-
     if (typeof root.requestFullscreen === 'function') {
       await root.requestFullscreen();
     } else if (typeof root.webkitRequestFullscreen === 'function') {
@@ -236,6 +228,39 @@ export async function toggleDocumentFullscreen(
   } catch {
     return Boolean(getFullscreenElement(targetDoc));
   }
+}
+
+export async function exitDocumentFullscreen(
+  doc?: Document | null
+): Promise<boolean> {
+  const targetDoc =
+    doc ?? (typeof document !== 'undefined' ? document : null);
+  if (!targetDoc) return false;
+  if (!getFullscreenElement(targetDoc)) return false;
+
+  const wDoc = targetDoc as WebkitDocument;
+  try {
+    if (typeof targetDoc.exitFullscreen === 'function') {
+      await targetDoc.exitFullscreen();
+    } else if (typeof wDoc.webkitExitFullscreen === 'function') {
+      await wDoc.webkitExitFullscreen();
+    }
+    return Boolean(getFullscreenElement(targetDoc));
+  } catch {
+    return Boolean(getFullscreenElement(targetDoc));
+  }
+}
+
+export async function toggleDocumentFullscreen(
+  doc?: Document | null
+): Promise<boolean> {
+  const targetDoc =
+    doc ?? (typeof document !== 'undefined' ? document : null);
+  if (!targetDoc || !isFullscreenSupported(targetDoc)) return false;
+  if (getFullscreenElement(targetDoc)) {
+    return exitDocumentFullscreen(targetDoc);
+  }
+  return requestDocumentFullscreen(targetDoc);
 }
 
 // === 5. TAP-BACK ROOM TOY INTERACTIONS ===

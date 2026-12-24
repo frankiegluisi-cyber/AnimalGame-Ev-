@@ -11,7 +11,6 @@ import {
   getStarlowColorMode,
   resolveCombinedRoomTheme,
   type AmbientParticlePreset,
-  type PosterMotif,
   type RugPattern,
   type StarlowColorId,
 } from '../game/roomThemes';
@@ -37,67 +36,6 @@ const WEBP_ROOM_IMAGES: Partial<Record<RoomScene, string>> = {
   bath: bathRoomWebp,
   night: nightRoomWebp,
 };
-
-function PetPosterMotif({
-  motif,
-  accent,
-  secondary,
-}: {
-  motif: PosterMotif;
-  accent: string;
-  secondary: string;
-}) {
-  return (
-    <svg viewBox="0 0 48 48" className="w-8 h-8 sm:w-10 sm:h-10" aria-hidden="true">
-      {motif === 'acorn' && (
-        <>
-          <path d="M16 22 C16 32, 22 39, 24 41 C26 39, 32 32, 32 22 Z" fill={accent} stroke="#2D231E" strokeWidth="2.4" />
-          <path d="M13 22 C13 15, 35 15, 35 22 Z" fill="#9E6236" stroke="#2D231E" strokeWidth="2.4" />
-          <path d="M24 15 V10" stroke="#2D231E" strokeWidth="2.6" strokeLinecap="round" />
-        </>
-      )}
-      {motif === 'carrot' && (
-        <>
-          <path d="M20 18 L28 18 L24 41 Z" fill={accent} stroke="#2D231E" strokeWidth="2.4" strokeLinejoin="round" />
-          <path d="M24 18 C20 11, 16 12, 19 17 M24 18 C24 10, 26 10, 24 17 M24 18 C28 11, 32 12, 29 17" fill="none" stroke="#58C472" strokeWidth="2.4" strokeLinecap="round" />
-        </>
-      )}
-      {motif === 'paw' && (
-        <>
-          <ellipse cx="24" cy="30" rx="8" ry="6.5" fill={accent} stroke="#2D231E" strokeWidth="2.2" />
-          <circle cx="15" cy="20" r="3.2" fill={secondary} stroke="#2D231E" strokeWidth="2" />
-          <circle cx="21" cy="16" r="3.2" fill={secondary} stroke="#2D231E" strokeWidth="2" />
-          <circle cx="27" cy="16" r="3.2" fill={secondary} stroke="#2D231E" strokeWidth="2" />
-          <circle cx="33" cy="20" r="3.2" fill={secondary} stroke="#2D231E" strokeWidth="2" />
-        </>
-      )}
-      {motif === 'star' && (
-        <path
-          d="M24 8 L28.5 18.5 L40 19.5 L31 27 L33.8 38 L24 32 L14.2 38 L17 27 L8 19.5 L19.5 18.5 Z"
-          fill={secondary}
-          stroke="#2D231E"
-          strokeWidth="2.4"
-          strokeLinejoin="round"
-        />
-      )}
-      {motif === 'rainbow' && (
-        <>
-          <path d="M8 33 A16 16 0 0 1 40 33" fill="none" stroke="#F4715E" strokeWidth="4.5" strokeLinecap="round" />
-          <path d="M12 33 A12 12 0 0 1 36 33" fill="none" stroke="#FFD44A" strokeWidth="4.5" strokeLinecap="round" />
-          <path d="M16 33 A8 8 0 0 1 32 33" fill="none" stroke={accent} strokeWidth="4.5" strokeLinecap="round" />
-        </>
-      )}
-      {motif === 'bamboo' && (
-        <>
-          <path d="M24 40 V12" stroke="#4BA87A" strokeWidth="5" strokeLinecap="round" />
-          <path d="M20 22 H28 M20 31 H28" stroke="#2D231E" strokeWidth="2" strokeLinecap="round" />
-          <path d="M24 18 C16 13, 12 18, 18 22 Z" fill="#58C472" stroke="#2D231E" strokeWidth="1.8" />
-          <path d="M24 26 C32 21, 36 26, 30 30 Z" fill="#58C472" stroke="#2D231E" strokeWidth="1.8" />
-        </>
-      )}
-    </svg>
-  );
-}
 
 function PetThemedRug({
   pattern,

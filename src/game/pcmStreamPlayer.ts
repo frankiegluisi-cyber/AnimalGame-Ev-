@@ -2,6 +2,9 @@ const PCM_SAMPLE_RATE = 24000;
 
 export class PcmStreamPlayer {
   private ctx: AudioContext | null = null;
+  private masterGainNode: GainNode | null = null;
+  private compressorNode: DynamicsCompressorNode | null = null;
+  private maxVolumeCap = 0.85;
   private nextStartTime = 0;
   private activeSources = new Set<AudioBufferSourceNode>();
   private leftoverByte: number | null = null;
@@ -35,10 +38,40 @@ export class PcmStreamPlayer {
       if (!AudioCtx) return null;
       this.ctx = new AudioCtx({ sampleRate: PCM_SAMPLE_RATE });
     }
+    if (!this.masterGainNode && this.ctx) {
+      const gain = this.ctx.createGain();
+      gain.gain.value = this.maxVolumeCap;
+      if (typeof this.ctx.createDynamicsCompressor === 'function') {
+        const comp = this.ctx.createDynamicsCompressor();
+        comp.threshold.value = -16;
+        comp.knee.value = 18;
+        comp.ratio.value = 4;
+        comp.attack.value = 0.005;
+        comp.release.value = 0.14;
+        gain.connect(comp);
+        comp.connect(this.ctx.destination);
+        this.compressorNode = comp;
+      } else {
+        gain.connect(this.ctx.destination);
+      }
+      this.masterGainNode = gain;
+    }
     if (this.ctx.state === 'suspended') {
       this.ctx.resume().catch(() => {});
     }
     return this.ctx;
+  }
+
+  public setMaxVolumeCap(cap: number): void {
+    const safeCap = Number.isFinite(cap) ? Math.max(0.2, Math.min(1, cap)) : 0.85;
+    this.maxVolumeCap = safeCap;
+    if (this.masterGainNode && this.ctx) {
+      try {
+        this.masterGainNode.gain.setTargetAtTime(safeCap, this.ctx.currentTime, 0.03);
+      } catch {
+        this.masterGainNode.gain.value = safeCap;
+      }
+    }
   }
 
   /** Warm/unlock AudioContext inside a user gesture so streaming PCM starts with zero delay. */
@@ -98,7 +131,7 @@ export class PcmStreamPlayer {
 
     const source = ctx.createBufferSource();
     source.buffer = audioBuffer;
-    source.connect(ctx.destination);
+    source.connect(this.masterGainNode ?? ctx.destination);
 
     const startAt = Math.max(ctx.currentTime + 0.015, this.nextStartTime);
     this.nextStartTime = startAt + audioBuffer.duration;

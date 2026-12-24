@@ -27,48 +27,6 @@ export function HungerIcon({ className = 'w-5 h-5' }: IconProps) {
   );
 }
 
-export function HappinessIcon({ className = 'w-5 h-5' }: IconProps) {
-  return (
-    <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
-      <path
-        d="M12 20.5s-7.5-4.7-7.5-10.3A4.5 4.5 0 0 1 12 6.8a4.5 4.5 0 0 1 7.5 3.4c0 5.6-7.5 10.3-7.5 10.3z"
-        fill="#F4715E"
-        stroke="#2D231E"
-        strokeWidth="1.8"
-        strokeLinejoin="round"
-      />
-      <path
-        d="M8.5 9.2c.5-1.1 1.5-1.7 2.5-1.7"
-        stroke="#FFE8E2"
-        strokeWidth="1.7"
-        strokeLinecap="round"
-        fill="none"
-      />
-    </svg>
-  );
-}
-
-export function EnergyIcon({ className = 'w-5 h-5' }: IconProps) {
-  return (
-    <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
-      <path
-        d="M15.8 4.4a7.8 7.8 0 1 0 3.8 14.3A6.6 6.6 0 0 1 15.8 4.4z"
-        fill="#F5C04B"
-        stroke="#2D231E"
-        strokeWidth="1.8"
-        strokeLinejoin="round"
-      />
-      <path
-        d="M18 5.5l.6 1.4 1.4.6-1.4.6-.6 1.4-.6-1.4-1.4-.6 1.4-.6.6-1.4z"
-        fill="#FFF5CC"
-        stroke="#2D231E"
-        strokeWidth="1.1"
-        strokeLinejoin="round"
-      />
-    </svg>
-  );
-}
-
 export function HygieneIcon({ className = 'w-5 h-5' }: IconProps) {
   return (
     <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
@@ -126,15 +84,6 @@ export function SoundOffIcon({ className = 'w-5 h-5' }: IconProps) {
   );
 }
 
-export function PauseHudIcon({ className = 'w-5 h-5' }: IconProps) {
-  return (
-    <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
-      <rect x="6" y="5" width="4.5" height="14" rx="1.6" fill="#F6D7A7" stroke="#2D231E" strokeWidth="1.8" />
-      <rect x="13.5" y="5" width="4.5" height="14" rx="1.6" fill="#F6D7A7" stroke="#2D231E" strokeWidth="1.8" />
-    </svg>
-  );
-}
-
 export function GamepadHudIcon({ className = 'w-5 h-5' }: IconProps) {
   return (
     <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
@@ -142,57 +91,6 @@ export function GamepadHudIcon({ className = 'w-5 h-5' }: IconProps) {
       <path d="M8.5 10.2v4M6.5 12.2h4" stroke="#FFFDF7" strokeWidth="2" strokeLinecap="round" />
       <circle cx="15.2" cy="11.1" r="1.2" fill="#FFD978" />
       <circle cx="17.2" cy="13.2" r="1.2" fill="#F48A77" />
-    </svg>
-  );
-}
-
-export function WardrobeHudIcon({ className = 'w-5 h-5' }: IconProps) {
-  return (
-    <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
-      <path
-        d="M5 17.5L3.5 8.5l5 3.2L12 6l3.5 5.7 5-3.2-1.5 9H5z"
-        fill="#F6C86E"
-        stroke="#2D231E"
-        strokeWidth="1.8"
-        strokeLinejoin="round"
-      />
-      <circle cx="12" cy="13.6" r="1.4" fill="#F4715E" />
-    </svg>
-  );
-}
-
-export function StoryHudIcon({ className = 'w-5 h-5' }: IconProps) {
-  return (
-    <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
-      <path
-        d="M4.5 6.5c2.8-1 5.3-.6 7.5 1 2.2-1.6 4.7-2 7.5-1v11.8c-2.8-1-5.3-.5-7.5 1-2.2-1.5-4.7-2-7.5-1V6.5z"
-        fill="#FFF4D6"
-        stroke="#2D231E"
-        strokeWidth="1.8"
-        strokeLinejoin="round"
-      />
-      <path d="M12 7.5v11.8" stroke="#2D231E" strokeWidth="1.6" />
-    </svg>
-  );
-}
-
-export function WashIcon({ className = 'w-5 h-5' }: IconProps) {
-  return (
-    <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
-      <path
-        d="M12 3.8C9.2 8.1 6.2 11.4 6.2 14.8a5.8 5.8 0 0 0 11.6 0C17.8 11.4 14.8 8.1 12 3.8z"
-        fill="#7BD6E8"
-        stroke="#2D231E"
-        strokeWidth="1.8"
-        strokeLinejoin="round"
-      />
-      <path
-        d="M9.6 15.1a2.6 2.6 0 0 1 1.6-2.4"
-        stroke="#FFFFFF"
-        strokeWidth="1.7"
-        strokeLinecap="round"
-        fill="none"
-      />
     </svg>
   );
 }
