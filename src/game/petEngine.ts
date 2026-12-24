@@ -304,7 +304,8 @@ export type RoomThemePackId =
   | 'classic_cottage'
   | 'pastel_cloud'
   | 'rainbow_meadow'
-  | 'starlight_palace';
+  | 'starlight_palace'
+  | 'golden_palace';
 
 export interface RoomThemePackDef {
   id: RoomThemePackId;
@@ -358,6 +359,16 @@ export const ROOM_THEME_CATALOG: readonly RoomThemePackDef[] = [
     cost: 220,
     accent: '#8B72D6',
   },
+  {
+    id: 'golden_palace',
+    label: 'Golden Sun Palace',
+    tagline: 'Royal sunlit shimmer room',
+    landmarkName: 'Golden Sun Chime',
+    landmarkReaction: 'Ring royal golden sunbeams & sparkle chimes!',
+    priceTier: 'dream_unlock',
+    cost: 280,
+    accent: '#F5B83D',
+  },
 ] as const;
 
 export type FunUpgradeId =
@@ -366,7 +377,8 @@ export type FunUpgradeId =
   | 'sparkle_treats'
   | 'disco_wand'
   | 'rainbow_trail'
-  | 'bubble_machine';
+  | 'bubble_machine'
+  | 'golden_star_wand';
 
 export type ShopToyReactionKind =
   | 'rattle_hop'
@@ -447,6 +459,16 @@ export const FUN_SHOP_CATALOG: readonly FunUpgradeDef[] = [
     priceTier: 'mid_tier',
     cost: 120,
     accent: '#9D7DE0',
+  },
+  {
+    id: 'golden_star_wand',
+    label: 'Golden Star Wand',
+    tagline: 'Royal rainbow star twirls!',
+    playReaction: 'rainbow_spin',
+    reactionHint: 'Tap for golden rainbow star bursts!',
+    priceTier: 'dream_unlock',
+    cost: 160,
+    accent: '#F5B83D',
   },
 ] as const;
 
@@ -1426,6 +1448,7 @@ VOICE & PERSONALITY
 - Keep every reply extra short and punchy: 1 to 2 sentences max (under 25 words) so voice replies sound instant, snappy, and lively.
 - Use cheerful, simple, kid-friendly language. Lightly mirror Evie's excitement, jokes, or mood.
 - Pay close attention to the labeled recent conversation lines ("Evie: ..." and "${safeName}: ...") above the current message so short 1-word toddler answers (like a color, food, animal, or "yes") connect naturally to what you just asked or talked about.
+- Never repeat or closely paraphrase any of your previous lines from the recent conversation; always respond with a fresh, playful idea or follow-up question.
 - Avoid markdown, emojis, stage directions, or asterisks inside "replyText" (put feelings and actions in "emotion" and "animationCue" instead).
 
 UI & INTERACTION AWARENESS

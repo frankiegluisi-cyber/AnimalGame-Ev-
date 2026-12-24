@@ -360,6 +360,8 @@ export default function App() {
   const [hatchingPet, setHatchingPet] = useState<MysteryPetDef | null>(null);
   const [showParentControls, setShowParentControls] = useState(false);
   const [starGlowActive, setStarGlowActive] = useState(false);
+  const [starDanceToken, setStarDanceToken] = useState(0);
+  const [lullabyPlaying, setLullabyPlaying] = useState(false);
 
   // Master Phase 2: Dance Party beat pulse, glowing hotspot hint, and 4 zero-API mini-events
   const [danceBeatStep, setDanceBeatStep] = useState(0);
@@ -2085,6 +2087,8 @@ export default function App() {
     pcmStreamPlayer.stop();
     soundFx.stopWaterLoop();
     soundFx.stopDanceMarimbaLoop();
+    soundFx.stopLullaby();
+    setLullabyPlaying(false);
     isPipSpeakingRef.current = false;
     setIsSpeaking(false);
     setIsThinking(false);
@@ -2779,7 +2783,7 @@ export default function App() {
           },
         }));
 
-        awardCoins(CARE_COIN_REWARDS.washScrub, clientX, clientY);
+        awardCoins(CARE_COIN_REWARDS.washScrub, clientX, clientY, false, 'bath_scrub');
         if (nextRemaining === 0) {
           setSpeechText('All soapy-fluffy! Tap Water On for a sparkly rinse!');
           showGuideOnce('bath_rinse', 120);
@@ -2807,7 +2811,7 @@ export default function App() {
         setBathFoamSpots((prev) => [...prev.slice(-11), newFoam]);
 
         if (extraScrubCountRef.current % 3 === 0) {
-          awardCoins(CARE_COIN_REWARDS.washScrub, clientX, clientY);
+          awardCoins(CARE_COIN_REWARDS.washScrub, clientX, clientY, false, 'bath_scrub');
         }
       }
     },
@@ -2881,7 +2885,7 @@ export default function App() {
 
         triggerCue('rainbow_celebrate', 'excited');
         const center = getPipScreenCenter();
-        awardCoins(CARE_COIN_REWARDS.bathRinse, center.x, center.y - 20);
+        awardCoins(CARE_COIN_REWARDS.bathRinse, center.x, center.y - 20, false, 'bath_rinse');
         speakPipLine('Squeaky-clean and sparkly-bright! Yay!', 'celebrate');
       }
     }, 280);
@@ -3085,7 +3089,7 @@ export default function App() {
         soundFx.playCelebrate();
         triggerCue('rainbow_celebrate', 'excited');
         if (coinReward > 0) {
-          awardCoins(coinReward, x, Math.max(96, y - 36));
+          awardCoins(coinReward, x, Math.max(96, y - 36), false, 'cleanup');
         }
         void invokeSmartAiOrFallback({
           event: { kind: 'cleanup_complete', actionLabel: 'Clean-Up finished' },
@@ -3149,7 +3153,7 @@ export default function App() {
             happiness: Math.min(100, prev.meters.happiness + 10),
           },
         }));
-        awardCoins(CARE_COIN_REWARDS.play, impactX, impactY);
+        awardCoins(CARE_COIN_REWARDS.play, impactX, impactY, false, 'toy_toss');
 
         const scheduleToyStep = (delayMs: number, fn: () => void) => {
           const timerId = window.setTimeout(() => {
@@ -3347,7 +3351,7 @@ export default function App() {
       }));
 
       triggerCue('jump_happy', 'excited');
-      awardCoins(10, x, y);
+      awardCoins(10, x, y, false, 'cleanup');
       speakPipLine(getDressUpReaction(item.name), 'playful');
     },
     [dismissGuide, triggerCue, awardCoins, speakPipLine]
@@ -3383,7 +3387,6 @@ export default function App() {
     activeMode === 'play' &&
     playSubMode === 'dance' &&
     !bedtimeMode &&
-    !muted &&
     !showShop &&
     !showParentControls &&
     !showRename &&
@@ -3394,6 +3397,15 @@ export default function App() {
       soundFx.stopDanceMarimbaLoop();
       return;
     }
+    if (muted) {
+      soundFx.stopDanceMarimbaLoop();
+      const visualTimer = window.setInterval(() => {
+        setDanceBeatStep((prev) => prev + 1);
+      }, 520);
+      return () => {
+        window.clearInterval(visualTimer);
+      };
+    }
     soundFx.unlock();
     soundFx.startDanceMarimbaLoop((beat) => {
       setDanceBeatStep(beat);
@@ -3401,7 +3413,7 @@ export default function App() {
     return () => {
       soundFx.stopDanceMarimbaLoop();
     };
-  }, [isDancePartyActive]);
+  }, [isDancePartyActive, muted]);
 
   const handleTapBeatSparkle = useCallback(
     (x: number, y: number, beatIndex: number) => {
@@ -3473,6 +3485,11 @@ export default function App() {
         cue = 'jump_happy';
         emotionNext = 'excited';
         line = 'Pop-pop-pop! Magic Bubble Machine party!';
+      } else if (toyId === 'golden_star_wand') {
+        soundFx.playRainbowTreatSfx();
+        cue = 'rainbow_celebrate';
+        emotionNext = 'excited';
+        line = 'Golden Star Wand! Swirl-sparkle rainbow magic!';
       }
 
       setSaveState((prev) => ({
@@ -3485,6 +3502,25 @@ export default function App() {
       triggerCue(cue, emotionNext);
       setSpeechText(line);
       awardCoins(4, cx, cy, false, 'shop_toy');
+    },
+    [awardCoins, dismissGuide, markDailyGoal, triggerCue]
+  );
+
+  const handleFishbowlFeed = useCallback(
+    (cx: number, cy: number) => {
+      dismissGuide();
+      visitedHotspotsRef.current.add('room-prop-fishbowl');
+      markDailyGoal('feed');
+      setSaveState((prev) => ({
+        ...prev,
+        meters: {
+          ...prev.meters,
+          happiness: Math.min(100, prev.meters.happiness + 4),
+        },
+      }));
+      triggerCue('jump_happy', 'happy');
+      setSpeechText('Bloop-bloop! Happy little fishy loves yummy flakes!');
+      awardCoins(5, cx, cy, false, 'room_prop');
     },
     [awardCoins, dismissGuide, markDailyGoal, triggerCue]
   );
@@ -3519,7 +3555,7 @@ export default function App() {
       soundFx.playPeekabooPop();
       celebrationUntilRef.current = Date.now() + 2200;
       triggerCue('jump_happy', 'excited');
-      awardCoins(PEEKABOO_COIN_REWARD, cx, cy);
+      awardCoins(PEEKABOO_COIN_REWARD, cx, cy, false, 'mini_event');
       speakPipLine('Peek-a-boo! You found me! Hee-hee!', 'giggle');
     },
     [awardCoins, markDailyGoal, speakPipLine, triggerCue]
@@ -3542,7 +3578,7 @@ export default function App() {
         },
       }));
       triggerCue('rainbow_celebrate', 'excited');
-      awardCoins(RAINBOW_TREAT_COIN_REWARD, cx, cy);
+      awardCoins(RAINBOW_TREAT_COIN_REWARD, cx, cy, false, 'mini_event');
       speakPipLine('Whoa! Mystery Rainbow Treat! Sparkly yum-yum!', 'celebrate');
     },
     [awardCoins, markDailyGoal, speakPipLine, triggerCue]
@@ -3566,7 +3602,7 @@ export default function App() {
         },
       }));
       triggerCue('wave', 'excited');
-      awardCoins(PLAYDATE_WAVE_COIN_REWARD, cx, cy);
+      awardCoins(PLAYDATE_WAVE_COIN_REWARD, cx, cy, false, 'mini_event');
       speakPipLine(`Hi ${visitorName}! Wave-wave bestie!`, 'happy');
     },
     [awardCoins, markDailyGoal, speakPipLine, triggerCue]
@@ -3846,6 +3882,19 @@ export default function App() {
         }),
       });
     } else {
+      soundFx.stopLullaby();
+      setLullabyPlaying(false);
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        try {
+          window.speechSynthesis.cancel();
+        } catch {
+          // Ignore
+        }
+      }
+      if (starGlowTimerRef.current !== null) {
+        window.clearTimeout(starGlowTimerRef.current);
+        starGlowTimerRef.current = null;
+      }
       setStarGlowActive(false);
       soundFx.playSparkleChime();
       triggerCue('wave', 'happy');
@@ -3868,15 +3917,72 @@ export default function App() {
       soundFx.unlock();
       dismissGuide();
       const act = getBedtimeActivityReaction(id);
-      let spoken = act.spokenLine;
-      let caption = act.speechCaption;
 
       if (act.sfx === 'lullaby') {
-        soundFx.playLullabyHush();
+        if (soundFx.isLullabyPlaying() || lullabyPlaying) {
+          soundFx.stopLullaby();
+          setLullabyPlaying(false);
+          if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+            try {
+              window.speechSynthesis.cancel();
+            } catch {
+              // Ignore
+            }
+          }
+          setSpeechText('Shhh... peaceful quiet starry night.');
+          return;
+        }
+
+        setLullabyPlaying(true);
+        smartAiTurnTokenRef.current += 1;
+        if (smartAiAbortRef.current) {
+          smartAiAbortRef.current.abort();
+          smartAiAbortRef.current = null;
+        }
         const center = getPipScreenCenter();
-        awardCoins(CARE_COIN_REWARDS.lullaby, center.x, center.y - 24);
-      } else if (act.sfx === 'sparkle') {
-        soundFx.playSparkleChime();
+        awardCoins(CARE_COIN_REWARDS.lullaby, center.x, center.y - 24, false, 'bedtime');
+        triggerCue(act.cue, act.emotion);
+
+        const speakGentleLyric = (lyric: string) => {
+          if (
+            mutedRef.current ||
+            typeof window === 'undefined' ||
+            !('speechSynthesis' in window)
+          ) {
+            return;
+          }
+          try {
+            window.speechSynthesis.cancel();
+            const utter = new SpeechSynthesisUtterance(lyric);
+            utter.rate = 0.82;
+            utter.pitch = 1.12;
+            utter.volume = Math.max(
+              0.12,
+              Math.min(0.65, saveStateRef.current.maxVolumeCap * 0.55)
+            );
+            window.speechSynthesis.speak(utter);
+          } catch {
+            // Ignore speech synthesis errors on restricted tablets
+          }
+        };
+
+        setSpeechText('♪ Twinkle, twinkle, little star ♪');
+        soundFx.playLullabyHush({
+          onLyricStep: (lyric) => {
+            setSpeechText(`♪ ${lyric} ♪`);
+            speakGentleLyric(lyric);
+          },
+          onComplete: () => {
+            setLullabyPlaying(false);
+            setSpeechText('Sweet starry dreams... tap Play Lullaby to sing again!');
+          },
+        });
+        return;
+      }
+
+      if (act.sfx === 'sparkle') {
+        soundFx.playStarDanceHarp();
+        setStarDanceToken((prev) => prev + 1);
         setStarGlowActive(true);
         if (starGlowTimerRef.current !== null) {
           window.clearTimeout(starGlowTimerRef.current);
@@ -3884,25 +3990,32 @@ export default function App() {
         starGlowTimerRef.current = window.setTimeout(() => {
           setStarGlowActive(false);
           starGlowTimerRef.current = null;
-        }, 3200);
-      } else {
-        soundFx.playPurr();
-        const storyLines = [
-          'Once upon a cozy moonbeam, a sleepy little bunny yawned goodnight.',
-          'Under a twinkling quilt of stars, two best friends counted three soft clouds.',
-          'Goodnight moon, goodnight room, sweet dreams until the morning sun!',
-        ];
-        const idx = bedtimeStoryIdxRef.current % storyLines.length;
-        bedtimeStoryIdxRef.current += 1;
-        spoken = storyLines[idx];
-        caption = storyLines[idx];
+        }, 6500);
+        triggerCue(act.cue, act.emotion);
+        if (!soundFx.isLullabyPlaying()) {
+          setSpeechText('Look! Dancing golden stars swirling across the whole bedroom!');
+          speakPipLine(act.spokenLine, act.mood);
+        }
+        return;
       }
 
+      soundFx.stopLullaby();
+      setLullabyPlaying(false);
+      soundFx.playPurr();
+      const storyLines = [
+        'Once upon a cozy moonbeam, a sleepy little bunny yawned goodnight.',
+        'Under a twinkling quilt of stars, two best friends counted three soft clouds.',
+        'Goodnight moon, goodnight room, sweet dreams until the morning sun!',
+      ];
+      const idx = bedtimeStoryIdxRef.current % storyLines.length;
+      bedtimeStoryIdxRef.current += 1;
+      const story = storyLines[idx];
+
       triggerCue(act.cue, act.emotion);
-      setSpeechText(caption);
-      speakPipLine(spoken, act.mood);
+      setSpeechText(story);
+      speakPipLine(story, act.mood);
     },
-    [dismissGuide, triggerCue, awardCoins, speakPipLine]
+    [dismissGuide, lullabyPlaying, triggerCue, awardCoins, speakPipLine]
   );
 
   const handleClaimDailyGift = useCallback(
@@ -4216,12 +4329,14 @@ export default function App() {
         bedtimeMode={bedtimeMode}
         waterOn={activeMode === 'bath' && waterOn}
         starGlowActive={starGlowActive}
+        starDanceToken={starDanceToken}
         interactive={gameState === 'playing' && !hatchingPet}
         unlockedFunIds={saveState.unlockedTrails}
         highlightedHotspotId={highlightedHotspotId}
         onToggleBedtime={handleToggleBedtime}
         onToggleWater={handleToggleWater}
         onShopToyTap={handleShopToyTap}
+        onFishbowlFeed={handleFishbowlFeed}
         onPropReact={(message, cue) => {
           dismissGuide();
           const landmarkId = getRoomThemePackVisual(
@@ -4336,7 +4451,7 @@ export default function App() {
               e.currentTarget.blur();
               handleToggleBedtime();
             }}
-            className={`fixed right-2.5 sm:right-5 top-[60%] -translate-y-1/2 z-25 pointer-events-auto flex flex-col items-center justify-center gap-0.5 min-w-[72px] min-h-[72px] sm:min-w-[84px] sm:min-h-[84px] px-2.5 py-2 rounded-[26px] border-[3px] border-[#2D231E] cursor-pointer touch-manipulation select-none active:scale-95 transition-all duration-200 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#FFE082] ${
+            className={`fixed top-[42%] sm:top-[48%] right-2 sm:right-5 -translate-y-1/2 z-25 pointer-events-auto flex flex-col items-center justify-center gap-0.5 min-w-[72px] min-h-[72px] sm:min-w-[84px] sm:min-h-[84px] px-2.5 py-2 rounded-[26px] border-[3px] border-[#2D231E] cursor-pointer touch-manipulation select-none active:scale-95 transition-all duration-200 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#FFE082] ${
               bedtimeMode
                 ? 'bg-[#2C335E]/95 text-[#FFE89E] ring-4 ring-[#FFE082]/65 shadow-[0_4px_0_#2D231E,0_0_22px_rgba(255,224,130,0.65)] hover:bg-[#374074]'
                 : 'bg-[#FFF7E2]/94 text-[#2D231E] ring-2 ring-[#FFE082]/60 shadow-[0_4px_0_#2D231E,0_0_18px_rgba(245,184,61,0.38)] hover:bg-[#FFEDBF]'
@@ -4394,7 +4509,7 @@ export default function App() {
               e.currentTarget.blur();
               handleClaimDailyGift(e.clientX, e.clientY);
             }}
-            className="fixed right-2.5 sm:right-5 top-[34%] -translate-y-1/2 z-30 pointer-events-auto flex flex-col items-center justify-center gap-0.5 min-w-[76px] min-h-[76px] sm:min-w-[88px] sm:min-h-[88px] px-2.5 py-2 rounded-[26px] border-[3px] border-[#2D231E] bg-[#FFF4CC]/98 text-[#2D231E] ring-4 ring-[#FFD44A]/85 shadow-[0_4px_0_#2D231E,0_0_20px_rgba(255,212,74,0.75)] hover:bg-[#FFE9A6] active:scale-95 transition-all cursor-pointer touch-manipulation select-none animate-bounce"
+            className="fixed right-2 sm:right-5 bottom-[152px] sm:bottom-[142px] z-30 pointer-events-auto flex flex-col items-center justify-center gap-0.5 min-w-[72px] min-h-[72px] sm:min-w-[84px] sm:min-h-[84px] px-2 py-2 rounded-[26px] border-[3px] border-[#2D231E] bg-[#FFF4CC]/98 text-[#2D231E] ring-4 ring-[#FFD44A]/85 shadow-[0_4px_0_#2D231E,0_0_20px_rgba(255,212,74,0.75)] hover:bg-[#FFE9A6] active:scale-95 transition-all cursor-pointer touch-manipulation select-none animate-bounce"
           >
             <svg viewBox="0 0 56 56" shapeRendering="geometricPrecision" className="w-11 h-11 sm:w-12 sm:h-12 shrink-0" aria-hidden="true">
               <rect x="10" y="22" width="36" height="26" rx="5" fill="#F4715E" stroke="#2D231E" strokeWidth="2.6" />
@@ -4558,26 +4673,43 @@ export default function App() {
               data-testid="bedtime-activities-tray"
               role="region"
               aria-label="Cozy nighttime activities"
-              className="pointer-events-auto flex flex-wrap items-center justify-center max-w-[96vw] gap-2 sm:gap-3 px-3 sm:px-4 py-2 rounded-3xl bg-[#252B4D]/94 border-[2.5px] border-[#FFE082]/75 shadow-[0_5px_0_rgba(16,20,44,0.45)] animate-pop-in"
+              className="pointer-events-auto flex flex-nowrap overflow-x-auto max-w-[96vw] items-center justify-start sm:justify-center gap-2 sm:gap-2.5 px-2.5 sm:px-3.5 py-2 rounded-3xl bg-[#252B4D]/94 border-[2.5px] border-[#FFE082]/75 shadow-[0_5px_0_rgba(16,20,44,0.45)] animate-pop-in"
             >
-              {BEDTIME_ACTIVITIES.map((act) => (
-                <button
-                  key={act.id}
-                  type="button"
-                  data-testid={`bedtime-activity-${act.id}`}
-                  onClick={() => handleBedtimeActivity(act.id)}
-                  className="flex items-center gap-2 min-h-[52px] px-3.5 sm:px-4 py-2 rounded-2xl bg-[#343D6E] hover:bg-[#414C86] text-[#FFFDF7] border-2 border-[#FFE082]/70 shadow-[0_3px_0_#141938] active:scale-95 transition-all cursor-pointer touch-manipulation select-none font-display text-xs sm:text-base font-extrabold"
-                >
-                  <span aria-hidden="true" className="text-lg sm:text-xl leading-none">
-                    {act.id === 'cozy_lullaby'
-                      ? '🎵'
-                      : act.id === 'star_glow'
-                        ? '✨'
-                        : '📖'}
-                  </span>
-                  <span>{act.label}</span>
-                </button>
-              ))}
+              {BEDTIME_ACTIVITIES.map((act) => {
+                const isLullabyBtn = act.id === 'cozy_lullaby';
+                const isLullabyActive = isLullabyBtn && lullabyPlaying;
+                return (
+                  <button
+                    key={act.id}
+                    type="button"
+                    data-testid={`bedtime-activity-${act.id}`}
+                    aria-pressed={isLullabyBtn ? lullabyPlaying : undefined}
+                    onClick={() => handleBedtimeActivity(act.id)}
+                    className={`shrink-0 whitespace-nowrap flex items-center gap-1.5 min-h-[52px] px-3 sm:px-3.5 py-2 rounded-2xl border-2 shadow-[0_3px_0_#141938] active:scale-95 transition-all cursor-pointer touch-manipulation select-none font-display text-xs sm:text-sm font-extrabold ${
+                      isLullabyActive
+                        ? 'bg-[#FFE082] hover:bg-[#FFD44A] text-[#2D231E] border-[#FFFDF7] ring-3 ring-[#FFE082]/75'
+                        : 'bg-[#343D6E] hover:bg-[#414C86] text-[#FFFDF7] border-[#FFE082]/70'
+                    }`}
+                  >
+                    <span aria-hidden="true" className="text-base sm:text-lg leading-none">
+                      {isLullabyBtn
+                        ? isLullabyActive
+                          ? '⏹️'
+                          : '🎵'
+                        : act.id === 'star_glow'
+                          ? '✨'
+                          : '📖'}
+                    </span>
+                    <span>
+                      {isLullabyBtn
+                        ? isLullabyActive
+                          ? 'Stop Lullaby'
+                          : 'Play Lullaby'
+                        : act.label}
+                    </span>
+                  </button>
+                );
+              })}
             </div>
           ) : (
             <DraggableCareTools

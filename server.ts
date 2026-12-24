@@ -389,6 +389,8 @@ async function startServer() {
       generation_config: {
         thinking_level: thinkingLevel,
         max_output_tokens: 160,
+        temperature: 0.9,
+        top_p: 0.95,
       },
     });
 
@@ -576,6 +578,8 @@ async function startServer() {
         generation_config: {
           thinking_level: thinkingLevel,
           max_output_tokens: 160,
+          temperature: 0.9,
+          top_p: 0.95,
         },
       });
 

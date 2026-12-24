@@ -31,11 +31,13 @@ export interface InteractiveRoomBackdropProps {
   bedtimeMode: boolean;
   waterOn?: boolean;
   starGlowActive?: boolean;
+  starDanceToken?: number;
   interactive?: boolean;
   onToggleBedtime?: () => void;
   onToggleWater?: () => void;
   onPropReact?: (message: string, cue?: CompanionCue, hotspotId?: string) => void;
   onShopToyTap?: (toyId: FunUpgradeId, clientX: number, clientY: number) => void;
+  onFishbowlFeed?: (clientX: number, clientY: number) => void;
 }
 
 const WEBP_ROOM_IMAGES: Partial<Record<RoomScene, string>> = {
@@ -238,6 +240,7 @@ export const InteractiveRoomBackdrop: React.FC<InteractiveRoomBackdropProps> = (
   bedtimeMode,
   waterOn = false,
   starGlowActive = false,
+  starDanceToken = 0,
   interactive = true,
   unlockedFunIds = [],
   highlightedHotspotId = null,
@@ -245,6 +248,7 @@ export const InteractiveRoomBackdrop: React.FC<InteractiveRoomBackdropProps> = (
   onToggleWater,
   onPropReact,
   onShopToyTap,
+  onFishbowlFeed,
 }) => {
   const { section, overlay } = resolveCombinedRoomTheme(room, petId);
   const bedroomVariant = getBedroomVariantConfig(bedtimeMode);
@@ -868,7 +872,7 @@ export const InteractiveRoomBackdrop: React.FC<InteractiveRoomBackdropProps> = (
               e.currentTarget.blur();
               onToggleBedtime?.();
             }}
-            className={`${propPointerClass} absolute right-[3%] sm:right-[7%] top-[56%] -translate-y-1/2 flex flex-col items-center justify-center gap-0.5 min-w-[76px] min-h-[76px] sm:min-w-[92px] sm:min-h-[92px] px-2.5 py-2 rounded-[26px] border-[3px] border-[#2D231E] bg-[#2C335E]/95 text-[#FFE89E] ring-4 ring-[#FFE082]/70 shadow-[0_4px_0_#2D231E,0_0_24px_rgba(255,224,130,0.68)] hover:bg-[#374074] active:scale-95 transition-all cursor-pointer touch-manipulation select-none`}
+            className={`${propPointerClass} absolute top-[42%] sm:top-[48%] right-2 sm:right-5 -translate-y-1/2 flex flex-col items-center justify-center gap-0.5 min-w-[76px] min-h-[76px] sm:min-w-[92px] sm:min-h-[92px] px-2.5 py-2 rounded-[26px] border-[3px] border-[#2D231E] bg-[#2C335E]/95 text-[#FFE89E] ring-4 ring-[#FFE082]/70 shadow-[0_4px_0_#2D231E,0_0_24px_rgba(255,224,130,0.68)] hover:bg-[#374074] active:scale-95 transition-all cursor-pointer touch-manipulation select-none`}
           >
             <svg viewBox="0 0 64 52" className="w-11 h-9 sm:w-13 sm:h-10 shrink-0" aria-hidden="true">
               <rect x="6" y="14" width="10" height="28" rx="4" fill="#9E6236" stroke="#2D231E" strokeWidth="2.5" />
@@ -948,7 +952,7 @@ export const InteractiveRoomBackdrop: React.FC<InteractiveRoomBackdropProps> = (
               soundFx.playTwinkleThreeNote();
             } else if (activeRoomTheme === 'rainbow_meadow') {
               soundFx.playSparkleChime();
-            } else if (activeRoomTheme === 'starlight_palace') {
+            } else if (activeRoomTheme === 'starlight_palace' || activeRoomTheme === 'golden_palace') {
               soundFx.playRainbowTreatSfx();
             } else {
               soundFx.playStarlowChime(2);
@@ -1000,6 +1004,15 @@ export const InteractiveRoomBackdrop: React.FC<InteractiveRoomBackdropProps> = (
                 <path d="M28 7 L33 20 L47 22 L36 31 L39 45 L28 37 L17 45 L20 31 L9 22 L23 20 Z" fill="#FFE066" stroke="#2D231E" strokeWidth="2.6" strokeLinejoin="round" />
                 <circle cx="28" cy="27" r="5" fill="#C7A8FF" stroke="#2D231E" strokeWidth="2" />
               </>
+            ) : activeRoomTheme === 'golden_palace' ? (
+              <>
+                <circle cx="28" cy="22" r="11" fill="#FFD44A" stroke="#2D231E" strokeWidth="2.5" />
+                <path d="M28 5 V9 M13 22 H9 M47 22 H43 M17 11 L14 8 M39 11 L42 8" stroke="#E89B1C" strokeWidth="2.6" strokeLinecap="round" />
+                <path d="M20 35 V47 M28 34 V50 M36 35 V47" stroke="#F5B83D" strokeWidth="3.5" strokeLinecap="round" />
+                <circle cx="25" cy="21" r="1.6" fill="#2D231E" />
+                <circle cx="31" cy="21" r="1.6" fill="#2D231E" />
+                <path d="M25 25 Q28 28 31 25" fill="none" stroke="#2D231E" strokeWidth="1.8" strokeLinecap="round" />
+              </>
             ) : (
               <>
                 <path d="M12 26 L28 12 L44 26 V44 H12 Z" fill="#FFE5B8" stroke="#2D231E" strokeWidth="2.5" strokeLinejoin="round" />
@@ -1008,6 +1021,55 @@ export const InteractiveRoomBackdrop: React.FC<InteractiveRoomBackdropProps> = (
                 <circle cx="28" cy="42" r="4" fill="#FFD44A" stroke="#2D231E" strokeWidth="2" />
               </>
             )}
+          </svg>
+        </button>
+      )}
+
+      {/* === CLICKABLE DAYTIME "FEED FISHY" FISHBOWL HOTSPOT === */}
+      {!bedtimeMode && room !== 'night' && room !== 'nursery' && (
+        <button
+          type="button"
+          data-testid="room-prop-fishbowl"
+          data-room-hotspot="true"
+          data-hotspot-id="room-prop-fishbowl"
+          aria-label="Feed Fishy in the fishbowl for bonus coins"
+          onClick={(e) => {
+            soundFx.unlock();
+            soundFx.playPop(1.25);
+            soundFx.playSparkleChime();
+            pulseProp('fishbowl', 750);
+            const rect = e.currentTarget.getBoundingClientRect();
+            const cx = e.clientX || rect.left + rect.width / 2;
+            const cy = e.clientY || rect.top + rect.height / 2;
+            onFishbowlFeed?.(cx, cy);
+          }}
+          className={`${propPointerClass} absolute right-[13%] sm:right-[17%] bottom-[27%] min-w-[56px] min-h-[56px] w-16 h-16 sm:w-20 sm:h-20 rounded-full bg-[#E8FAFF]/90 hover:bg-[#F2FDFF] border-[2.5px] border-[#2D231E] shadow-[0_4px_0_rgba(45,35,30,0.22)] flex flex-col items-center justify-center cursor-pointer hover:scale-105 active:scale-95 transition-transform ${
+            activePropPulse === 'fishbowl' ? 'animate-tactile-squish' : ''
+          }`}
+        >
+          {activePropPulse === 'fishbowl' && (
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute -top-4 text-sm font-black text-[#4CC2E0] animate-sparkle-pop"
+            >
+              🫧 ✦ 🫧
+            </span>
+          )}
+          <svg viewBox="0 0 64 60" className="w-13 h-12 sm:w-15 sm:h-14" aria-hidden="true">
+            {/* Glass Fishbowl */}
+            <ellipse cx="32" cy="52" rx="16" ry="4.5" fill="#C68642" stroke="#2D231E" strokeWidth="2" />
+            <circle cx="32" cy="31" r="21" fill="#CFF5FF" stroke="#2D231E" strokeWidth="2.6" />
+            <path d="M13 32 Q32 27 51 32 C49 44, 41 51, 32 51 C23 51, 15 44, 13 32 Z" fill="#82DCF5" opacity="0.82" />
+            {/* Cute Little Goldfish */}
+            <path d="M19 35 L13 30 L13 40 Z" fill="#FF8552" stroke="#2D231E" strokeWidth="1.8" strokeLinejoin="round" />
+            <ellipse cx="29" cy="35" rx="10" ry="6.5" fill="#FFA447" stroke="#2D231E" strokeWidth="2.2" />
+            <circle cx="34" cy="33.5" r="1.8" fill="#2D231E" />
+            <path d="M26 30 Q30 25 33 29" fill="#FF8552" stroke="#2D231E" strokeWidth="1.6" strokeLinejoin="round" />
+            {/* Tiny Bubbles */}
+            <circle cx="42" cy="25" r="2.6" fill="#FFFFFF" stroke="#4CC2E0" strokeWidth="1.4" />
+            <circle cx="45" cy="19" r="1.8" fill="#FFFFFF" stroke="#4CC2E0" strokeWidth="1.2" />
+            {/* Glass Rim */}
+            <ellipse cx="32" cy="11" rx="11" ry="3.2" fill="#E9FAFF" stroke="#2D231E" strokeWidth="2.2" />
           </svg>
         </button>
       )}
@@ -1085,6 +1147,11 @@ export const InteractiveRoomBackdrop: React.FC<InteractiveRoomBackdropProps> = (
                         <path d="M24 11 V33 M13 22 H35" stroke="#FFE066" strokeWidth="3" />
                         <circle cx="24" cy="22" r="4" fill="#FFFDF7" stroke="#2D231E" strokeWidth="2" />
                       </>
+                    ) : toy.id === 'golden_star_wand' ? (
+                      <>
+                        <path d="M10 40 L25 25" stroke="#D9821E" strokeWidth="5" strokeLinecap="round" />
+                        <path d="M30 7 L33 15 L42 16 L35 21 L37 29 L30 25 L23 29 L25 21 L18 16 L27 15 Z" fill="#FFD44A" stroke="#2D231E" strokeWidth="2.2" strokeLinejoin="round" />
+                      </>
                     ) : (
                       <>
                         <rect x="10" y="21" width="28" height="19" rx="8" fill="#9D7DE0" stroke="#2D231E" strokeWidth="2.4" />
@@ -1099,7 +1166,7 @@ export const InteractiveRoomBackdrop: React.FC<InteractiveRoomBackdropProps> = (
           </div>
         )}
 
-      {/* 4. Soft Room Vignette + Bedtime Veil + Star Glow Overlay */}
+      {/* 4. Soft Room Vignette + Bedtime Veil + Magical Room-Wide Star Dance Wave */}
       <div
         aria-hidden="true"
         className="pointer-events-none absolute inset-0"
@@ -1114,30 +1181,68 @@ export const InteractiveRoomBackdrop: React.FC<InteractiveRoomBackdropProps> = (
       )}
       {bedtimeMode && starGlowActive && (
         <div
+          key={`star-dance-${starDanceToken}`}
           aria-hidden="true"
           data-testid="bedtime-star-glow-overlay"
           className="pointer-events-none fixed inset-0 z-15 overflow-hidden"
         >
           {[
-            { left: '14%', top: '18%', delay: '0s' },
-            { left: '28%', top: '26%', delay: '0.2s' },
-            { left: '72%', top: '22%', delay: '0.1s' },
-            { left: '84%', top: '34%', delay: '0.35s' },
-            { left: '20%', top: '48%', delay: '0.15s' },
-            { left: '76%', top: '52%', delay: '0.28s' },
+            { left: '6%', top: '16%', size: 28, color: '#FFE066', anim: 'animate-star-dance-swirl', delay: '0s', dur: '4.1s', shape: 'five' },
+            { left: '12%', top: '34%', size: 22, color: '#FFF6CC', anim: 'animate-star-dance-arc', delay: '0.18s', dur: '4.6s', shape: 'four' },
+            { left: '18%', top: '62%', size: 30, color: '#FFD480', anim: 'animate-star-dance-float', delay: '0.32s', dur: '3.9s', shape: 'five' },
+            { left: '24%', top: '22%', size: 20, color: '#D8C8FF', anim: 'animate-star-dance-swirl', delay: '0.12s', dur: '4.4s', shape: 'four' },
+            { left: '29%', top: '46%', size: 26, color: '#FFE8A3', anim: 'animate-star-dance-arc', delay: '0.45s', dur: '4.9s', shape: 'five' },
+            { left: '34%', top: '14%', size: 18, color: '#B8F0FF', anim: 'animate-star-dance-float', delay: '0.24s', dur: '3.8s', shape: 'four' },
+            { left: '39%', top: '70%', size: 24, color: '#FFD1E8', anim: 'animate-star-dance-swirl', delay: '0.52s', dur: '4.5s', shape: 'five' },
+            { left: '44%', top: '26%', size: 32, color: '#FFE066', anim: 'animate-star-dance-float', delay: '0.08s', dur: '4.2s', shape: 'five' },
+            { left: '50%', top: '16%', size: 22, color: '#FFFDF0', anim: 'animate-star-dance-arc', delay: '0.38s', dur: '4.7s', shape: 'four' },
+            { left: '55%', top: '58%', size: 26, color: '#C7B8FF', anim: 'animate-star-dance-swirl', delay: '0.22s', dur: '4.3s', shape: 'five' },
+            { left: '60%', top: '32%', size: 20, color: '#FFE082', anim: 'animate-star-dance-float', delay: '0.6s', dur: '3.7s', shape: 'four' },
+            { left: '66%', top: '18%', size: 30, color: '#FFD44A', anim: 'animate-star-dance-arc', delay: '0.14s', dur: '4.8s', shape: 'five' },
+            { left: '71%', top: '48%', size: 24, color: '#FFF6D1', anim: 'animate-star-dance-swirl', delay: '0.42s', dur: '4.1s', shape: 'four' },
+            { left: '76%', top: '26%', size: 28, color: '#FFD1EC', anim: 'animate-star-dance-float', delay: '0.28s', dur: '4.0s', shape: 'five' },
+            { left: '82%', top: '64%', size: 22, color: '#FFE066', anim: 'animate-star-dance-arc', delay: '0.5s', dur: '4.6s', shape: 'four' },
+            { left: '88%', top: '20%', size: 32, color: '#FFF3B0', anim: 'animate-star-dance-swirl', delay: '0.05s', dur: '4.3s', shape: 'five' },
+            { left: '92%', top: '44%', size: 20, color: '#B8F0FF', anim: 'animate-star-dance-float', delay: '0.35s', dur: '3.9s', shape: 'four' },
+            { left: '9%', top: '50%', size: 20, color: '#FFD8EB', anim: 'animate-star-dance-float', delay: '0.66s', dur: '4.2s', shape: 'four' },
+            { left: '21%', top: '76%', size: 26, color: '#FFE066', anim: 'animate-star-dance-arc', delay: '0.16s', dur: '4.5s', shape: 'five' },
+            { left: '32%', top: '38%', size: 18, color: '#FFFDF5', anim: 'animate-star-dance-swirl', delay: '0.72s', dur: '4.0s', shape: 'four' },
+            { left: '47%', top: '42%', size: 22, color: '#FFE8A3', anim: 'animate-star-dance-swirl', delay: '0.3s', dur: '4.4s', shape: 'five' },
+            { left: '58%', top: '74%', size: 28, color: '#FFD44A', anim: 'animate-star-dance-float', delay: '0.48s', dur: '3.8s', shape: 'five' },
+            { left: '68%', top: '62%', size: 20, color: '#D8C8FF', anim: 'animate-star-dance-arc', delay: '0.62s', dur: '4.7s', shape: 'four' },
+            { left: '79%', top: '38%', size: 26, color: '#FFF3B0', anim: 'animate-star-dance-swirl', delay: '0.2s', dur: '4.2s', shape: 'five' },
+            { left: '86%', top: '54%', size: 18, color: '#FFD1E8', anim: 'animate-star-dance-float', delay: '0.56s', dur: '3.9s', shape: 'four' },
+            { left: '15%', top: '24%', size: 24, color: '#B8F0FF', anim: 'animate-star-dance-arc', delay: '0.4s', dur: '4.6s', shape: 'five' },
           ].map((star, idx) => (
-            <span
+            <svg
               key={idx}
+              viewBox="0 0 32 32"
+              width={star.size}
+              height={star.size}
+              data-testid="dancing-bedtime-star"
               style={{
                 left: star.left,
                 top: star.top,
                 animationDelay: star.delay,
-                color: effectiveStarlow.starFill,
+                animationDuration: star.dur,
               }}
-              className="absolute text-2xl sm:text-3xl drop-shadow-[0_0_10px_rgba(255,229,127,0.95)] animate-spot-twinkle"
+              className={`absolute ${star.anim} drop-shadow-[0_0_8px_rgba(255,229,127,0.92)]`}
             >
-              ✦
-            </span>
+              {star.shape === 'five' ? (
+                <path
+                  d="M16 2 L19.8 11.2 L29.6 12 L22.2 18.4 L24.5 28 L16 22.8 L7.5 28 L9.8 18.4 L2.4 12 L12.2 11.2 Z"
+                  fill={star.color}
+                  stroke="#FFFDF7"
+                  strokeWidth="1.2"
+                  strokeLinejoin="round"
+                />
+              ) : (
+                <path
+                  d="M16 2 Q17.6 14.4 30 16 Q17.6 17.6 16 30 Q14.4 17.6 2 16 Q14.4 14.4 16 2 Z"
+                  fill={star.color}
+                />
+              )}
+            </svg>
           ))}
         </div>
       )}

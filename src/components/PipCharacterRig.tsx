@@ -304,11 +304,14 @@ export const PipCharacterRig: React.FC<PipCharacterRigProps> = ({
 
   // Latest prop values kept in ref so RAF loop never tears down
   const propsRef = useRef({
+    petId,
     emotion,
     animationCue,
     isSpeaking,
     mouthAmplitudeRef,
     isListening,
+    isDanceParty,
+    danceBeatStep,
     interactive,
     isNapping,
     bedtimeMode,
@@ -320,11 +323,14 @@ export const PipCharacterRig: React.FC<PipCharacterRigProps> = ({
     waterOn,
   });
   propsRef.current = {
+    petId,
     emotion,
     animationCue,
     isSpeaking,
     mouthAmplitudeRef,
     isListening,
+    isDanceParty,
+    danceBeatStep,
     interactive,
     isNapping,
     bedtimeMode,
@@ -362,6 +368,7 @@ export const PipCharacterRig: React.FC<PipCharacterRigProps> = ({
     recentHappyBoostTimer: 0,
     ambientSpawnTimer: 0,
     waterSpawnTimer: 0,
+    danceBeatElapsed: 0,
   });
 
   // Pre-allocated zero-GC particle ring buffer
@@ -579,6 +586,19 @@ export const PipCharacterRig: React.FC<PipCharacterRigProps> = ({
       spawnBurst('crumb', 10, 0.5, 0.68);
     }
   }, [animationCue, cueToken]);
+
+  // Sync multi-step Dance Party beat clock & celebratory floating music notes (zero SVG remounts)
+  useEffect(() => {
+    if (!isDanceParty) return;
+    animStateRef.current.danceBeatElapsed = 0;
+    const step = danceBeatStep % 8;
+    if (step === 0 || step === 2 || step === 4 || step === 6) {
+      spawnBurst('note', 3, step % 4 === 0 ? 0.36 : 0.64, 0.34);
+    }
+    if (step === 4 || step === 7) {
+      spawnBurst('sparkle', 5, 0.5, 0.36);
+    }
+  }, [isDanceParty, danceBeatStep]);
 
   // Trigger bite-synced crumbs / cozy milk sparkles / final swallow hearts & sparkles
   useEffect(() => {
@@ -1045,6 +1065,142 @@ export const PipCharacterRig: React.FC<PipCharacterRigProps> = ({
       } else if (emo === 'hungry') {
         leftEarRot -= 8;
         rightEarRot += 8;
+      }
+
+      // Multi-step beat-synced real animal dance choreography in Dance Party
+      if (propsRef.current.isDanceParty) {
+        st.danceBeatElapsed += dt;
+        const beatStep = propsRef.current.danceBeatStep % 8;
+        const p = Math.min(1, st.danceBeatElapsed / 0.52);
+        const arc = Math.sin(p * Math.PI);
+        const species = propsRef.current.petId;
+
+        if (beatStep === 0) {
+          // 1. Side Sway Left + Wave Right Paw
+          bodyX += -18 * arc;
+          bodyY -= 9 * arc;
+          headRot += -11 * arc;
+          leftArmRot += 18 * arc;
+          rightArmRot -= 58 * arc;
+          leftFootY = -8 * arc;
+          tailRot = 24 * arc;
+          scaleX = 1 + 0.04 * arc;
+          scaleY = 1 - 0.03 * arc;
+        } else if (beatStep === 1) {
+          // 2. Side Sway Right + Wave Left Paw
+          bodyX += 18 * arc;
+          bodyY -= 9 * arc;
+          headRot += 11 * arc;
+          leftArmRot += 58 * arc;
+          rightArmRot -= 18 * arc;
+          rightFootY = -8 * arc;
+          tailRot = -24 * arc;
+          scaleX = 1 + 0.04 * arc;
+          scaleY = 1 - 0.03 * arc;
+        } else if (beatStep === 2) {
+          // 3. Double Happy Hop
+          const dblHop = Math.abs(Math.sin(p * Math.PI * 2));
+          bodyY -= dblHop * 34;
+          scaleX = 1 - (dblHop - 0.35) * 0.14;
+          scaleY = 1 + (dblHop - 0.35) * 0.16;
+          leftFootY = -dblHop * 12;
+          rightFootY = -dblHop * 12;
+          leftArmRot += 48 * dblHop;
+          rightArmRot -= 48 * dblHop;
+          leftEarRot += 16 * dblHop;
+          rightEarRot -= 16 * dblHop;
+        } else if (beatStep === 3) {
+          // 4. Ear & Head Wiggle Groove
+          const wig = Math.sin(p * Math.PI * 4);
+          headRot += wig * 14;
+          leftEarRot += wig * 28;
+          rightEarRot -= wig * 28;
+          bodyX += wig * 7;
+          bodyY -= Math.abs(wig) * 8;
+          leftArmRot += 30 * arc;
+          rightArmRot -= 30 * arc;
+          mouthRy = Math.max(mouthRy, 6 * arc);
+        } else if (beatStep === 4) {
+          // 5. Joyful 360° Spin!
+          bodyRot = p * 360;
+          bodyY -= arc * 28;
+          scaleX = 1 - arc * 0.06;
+          scaleY = 1 + arc * 0.08;
+          leftArmRot += 52 * arc;
+          rightArmRot -= 52 * arc;
+          tailRot = 30 * Math.sin(p * Math.PI * 2);
+        } else if (beatStep === 5) {
+          // 6. Alternating Toe-Tap Groove
+          const kick = Math.sin(p * Math.PI * 2);
+          leftFootY = Math.min(0, kick * 16);
+          rightFootY = Math.min(0, -kick * 16);
+          bodyX += kick * 12;
+          bodyY -= Math.abs(kick) * 14;
+          headRot += kick * 9;
+          leftArmRot += 34 + kick * 24;
+          rightArmRot += -34 + kick * 24;
+          tailRot = kick * 28;
+        } else if (beatStep === 6) {
+          // 7. Species Signature Flair Move!
+          if (species === 'mochi') {
+            // Bunny extra-high hop + big ear-flop
+            const bHop = Math.abs(Math.sin(p * Math.PI * 2));
+            bodyY -= bHop * 42;
+            leftEarRot += Math.sin(p * Math.PI * 4) * 38;
+            rightEarRot -= Math.sin(p * Math.PI * 4) * 38;
+            leftArmRot += 42 * bHop;
+            rightArmRot -= 42 * bHop;
+          } else if (species === 'biscuit') {
+            // Puppy tail-hop & floppy bounce
+            const w = Math.sin(p * Math.PI * 4);
+            bodyY -= Math.abs(w) * 26;
+            bodyX += w * 11;
+            tailRot = w * 40;
+            leftEarRot += w * 24;
+            rightEarRot -= w * 24;
+          } else if (species === 'puddle') {
+            // Otter flipper spin-shimmy
+            bodyRot = Math.sin(p * Math.PI) * 24 * Math.sin(p * Math.PI * 3);
+            bodyY -= arc * 22;
+            leftArmRot += 62 * arc;
+            rightArmRot -= 62 * arc;
+          } else if (species === 'clover') {
+            // Panda roly-poly belly wiggle
+            const belly = Math.sin(p * Math.PI * 3);
+            scaleX = 1 + Math.abs(belly) * 0.14;
+            scaleY = 1 - Math.abs(belly) * 0.1;
+            bodyX += belly * 16;
+            headRot += belly * 10;
+          } else if (species === 'luma') {
+            // Unicorn golden-arc twirl prance
+            bodyRot = Math.sin(p * Math.PI) * 360 * (p < 0.95 ? 1 : 0);
+            bodyY -= arc * 34;
+            leftArmRot += 54 * arc;
+            rightArmRot -= 54 * arc;
+          } else {
+            // Pip fox playful pounce-hop & big swishy tail
+            const pounce = Math.abs(Math.sin(p * Math.PI * 2));
+            bodyY -= pounce * 36;
+            bodyX += Math.sin(p * Math.PI * 2) * 14;
+            tailRot = Math.sin(p * Math.PI * 4) * 38;
+            leftEarRot += 18 * pounce;
+            rightEarRot -= 18 * pounce;
+            leftArmRot += 46 * pounce;
+            rightArmRot -= 46 * pounce;
+          }
+        } else {
+          // 8. Celebratory Pose Hold!
+          const hold = Math.sin(Math.min(1, p * 1.2) * Math.PI);
+          bodyY -= 14 * hold;
+          scaleX = 1 - 0.04 * hold;
+          scaleY = 1 + 0.08 * hold;
+          headRot += 8 * hold;
+          leftArmRot += 68 * hold;
+          rightArmRot -= 68 * hold;
+          leftEarRot += 14 * hold;
+          rightEarRot -= 14 * hold;
+          mouthRy = Math.max(mouthRy, 7.5 * hold);
+        }
       }
 
       // Choreographed animationCue overlays (1.85s duration)
@@ -1521,6 +1677,22 @@ export const PipCharacterRig: React.FC<PipCharacterRigProps> = ({
       data-pet-id={petId}
       data-emotion={emotion}
       data-cue={animationCue}
+      data-dance-move={
+        isDanceParty
+          ? (
+              [
+                'sway_left',
+                'sway_right',
+                'double_hop',
+                'ear_wiggle',
+                'spin_360',
+                'toe_tap',
+                'species_flair',
+                'celebrate_pose',
+              ] as const
+            )[danceBeatStep % 8]
+          : 'none'
+      }
       data-voice-ring={
         isSpeaking ? 'speaking' : isThinking ? 'thinking' : isListening ? 'listening' : 'idle'
       }
@@ -1623,13 +1795,10 @@ export const PipCharacterRig: React.FC<PipCharacterRigProps> = ({
         </div>
       )}
 
-      {/* Character SVG Rig + Drop Zone */}
+      {/* Character SVG Rig + Drop Zone (steady mount so 60fps dance choreography never resets) */}
       <div
-        key={isDanceParty && danceBeatStep > 0 ? `dance-bop-${danceBeatStep}` : 'rig-steady'}
         data-testid="pip-drop-zone"
-        className={`relative z-10 w-[248px] h-[264px] max-h-[44dvh] sm:w-[312px] sm:h-[330px] sm:max-h-[48dvh] md:w-[356px] md:h-[374px] md:max-h-[52dvh] aspect-[375/395] ${
-          isDanceParty && danceBeatStep > 0 ? 'animate-dance-bop' : ''
-        }`}
+        className="relative z-10 w-[248px] h-[264px] max-h-[44dvh] sm:w-[312px] sm:h-[330px] sm:max-h-[48dvh] md:w-[356px] md:h-[374px] md:max-h-[52dvh] aspect-[375/395]"
       >
         {/* Glowing Face / Mouth Drop Highlight when hovering food */}
         {isFoodHovering && (

@@ -735,6 +735,86 @@
   animation: rainbowTreatFloat 2s ease-in-out infinite;
 }
 
+@keyframes starDanceSwirl {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 18px, 0) scale(0.45) rotate(0deg);
+  }
+  18% {
+    opacity: 1;
+    transform: translate3d(14px, -16px, 0) scale(1.12) rotate(75deg);
+  }
+  52% {
+    opacity: 0.96;
+    transform: translate3d(-16px, -44px, 0) scale(0.92) rotate(210deg);
+  }
+  82% {
+    opacity: 0.92;
+    transform: translate3d(12px, -68px, 0) scale(1.16) rotate(320deg);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(-6px, -92px, 0) scale(0.55) rotate(390deg);
+  }
+}
+
+@keyframes starDanceArc {
+  0% {
+    opacity: 0;
+    transform: translate3d(-24px, 12px, 0) scale(0.5) rotate(-25deg);
+  }
+  25% {
+    opacity: 1;
+    transform: translate3d(6px, -28px, 0) scale(1.18) rotate(30deg);
+  }
+  60% {
+    opacity: 0.95;
+    transform: translate3d(34px, -38px, 0) scale(0.95) rotate(110deg);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(58px, -12px, 0) scale(0.5) rotate(195deg);
+  }
+}
+
+@keyframes starDanceFloat {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0) scale(0.55) rotate(0deg);
+  }
+  20% {
+    opacity: 1;
+    transform: translate3d(-10px, -14px, 0) scale(1.15) rotate(22deg);
+  }
+  50% {
+    opacity: 0.72;
+    transform: translate3d(10px, -32px, 0) scale(0.85) rotate(-18deg);
+  }
+  80% {
+    opacity: 1;
+    transform: translate3d(-8px, -48px, 0) scale(1.12) rotate(26deg);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(4px, -68px, 0) scale(0.45) rotate(45deg);
+  }
+}
+
+.animate-star-dance-swirl {
+  will-change: transform, opacity;
+  animation: starDanceSwirl 4.4s ease-in-out infinite;
+}
+
+.animate-star-dance-arc {
+  will-change: transform, opacity;
+  animation: starDanceArc 4.8s ease-in-out infinite;
+}
+
+.animate-star-dance-float {
+  will-change: transform, opacity;
+  animation: starDanceFloat 4.0s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-float-gentle,
   .animate-pop-in,
@@ -774,7 +854,10 @@
   .animate-tactile-squish,
   .animate-dance-bop,
   .animate-playdate-wave,
-  .animate-rainbow-treat {
+  .animate-rainbow-treat,
+  .animate-star-dance-swirl,
+  .animate-star-dance-arc,
+  .animate-star-dance-float {
     animation: none;
   }
 }

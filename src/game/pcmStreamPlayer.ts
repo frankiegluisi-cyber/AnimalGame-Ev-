@@ -39,7 +39,11 @@ export class PcmStreamPlayer {
       try {
         this.ctx = new AudioCtx({ sampleRate: PCM_SAMPLE_RATE });
       } catch {
-        this.ctx = new AudioCtx();
+        try {
+          this.ctx = new AudioCtx();
+        } catch {
+          return null;
+        }
       }
     }
     if (!this.masterGainNode && this.ctx) {

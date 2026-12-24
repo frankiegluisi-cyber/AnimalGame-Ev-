@@ -11,6 +11,8 @@ class SoundEngine {
   private waterGainNode: GainNode | null = null;
   private danceLoopTimer: number | null = null;
   private danceStep = 0;
+  private lullabyTimers: number[] = [];
+  private lullabyPlaying = false;
 
   private computeTargetGain(): number {
     if (this.ducked) {
@@ -29,7 +31,11 @@ class SoundEngine {
         (window as unknown as { webkitAudioContext?: typeof AudioContext })
           .webkitAudioContext;
       if (!AudioCtx) return null;
-      this.ctx = new AudioCtx();
+      try {
+        this.ctx = new AudioCtx();
+      } catch {
+        return null;
+      }
     }
     if (!this.masterGainNode && this.ctx) {
       const master = this.ctx.createGain();
@@ -68,6 +74,7 @@ class SoundEngine {
     if (muted) {
       this.stopWaterLoop();
       this.stopDanceMarimbaLoop();
+      this.stopLullaby();
     }
   }
 
@@ -223,50 +230,183 @@ class SoundEngine {
     this.playTone(340, 0.09, 'sine', 0.07, 0, 220);
   }
 
-  /** Gentle synthesized music-box chime + soft low-pass "hush" for Bedtime Wind-Down Mode. */
-  public playLullabyHush(): void {
-    if (this.muted || (this.ducked && this.duckMode === 'record')) return;
-    const ctx = this.ensureContext();
-    if (!ctx) return;
+  public isLullabyPlaying(): boolean {
+    return this.lullabyPlaying;
+  }
 
-    const chimeNotes = [659.25, 587.33, 523.25, 392.0];
-    chimeNotes.forEach((n, idx) => {
-      this.playTone(n, 0.52, 'sine', 0.06, idx * 0.24);
+  public stopLullaby(): void {
+    if (typeof window !== 'undefined') {
+      for (const timerId of this.lullabyTimers) {
+        window.clearTimeout(timerId);
+      }
+    }
+    this.lullabyTimers = [];
+    this.lullabyPlaying = false;
+  }
+
+  /**
+   * Gentle "Twinkle, Twinkle, Little Star" music-box melody for Bedtime Wind-Down.
+   * When called with `onLyricStep` (or options), plays the full 6-phrase melody with synced
+   * line-by-line lyric callbacks and clean stop/replay support (respects mute & maxVolumeCap).
+   * When called with no arguments, plays a brief soothing opening motif + soft hush.
+   */
+  public playLullabyHush(
+    options?:
+      | ((lyric: string, lineIndex: number) => void)
+      | {
+          onLyricStep?: (lyric: string, lineIndex: number) => void;
+          onComplete?: () => void;
+        }
+  ): void {
+    const onLyricStep =
+      typeof options === 'function' ? options : options?.onLyricStep;
+    const onComplete =
+      typeof options === 'function' ? undefined : options?.onComplete;
+
+    this.stopLullaby();
+
+    // Brief gentle lullaby hush when toggled into bedtime without full song lyrics
+    if (!onLyricStep && !onComplete) {
+      if (this.muted || (this.ducked && this.duckMode === 'record')) return;
+      const ctx = this.ensureContext();
+      if (!ctx) return;
+
+      // Soft Twinkle opening motif (C5, C5, G5, G5, A5, G5)
+      const motif = [523.25, 523.25, 783.99, 783.99, 880.0, 783.99];
+      motif.forEach((n, idx) => {
+        this.playTone(n, 0.44, 'sine', 0.055, idx * 0.24);
+      });
+
+      try {
+        const durationSec = 0.9;
+        const length = Math.floor(ctx.sampleRate * durationSec);
+        const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
+        const data = buffer.getChannelData(0);
+        let lastOut = 0;
+        for (let i = 0; i < length; i++) {
+          const white = Math.random() * 2 - 1;
+          lastOut = (lastOut + 0.05 * white) / 1.05;
+          data[i] = lastOut * 1.4;
+        }
+        const noise = ctx.createBufferSource();
+        noise.buffer = buffer;
+        const filter = ctx.createBiquadFilter();
+        filter.type = 'lowpass';
+        filter.frequency.value = 520;
+        const gain = ctx.createGain();
+        const now = ctx.currentTime;
+        gain.gain.setValueAtTime(0.0001, now);
+        gain.gain.linearRampToValueAtTime(0.022, now + 0.16);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + durationSec);
+        noise.connect(filter);
+        filter.connect(gain);
+        gain.connect(this.getOutputNode(ctx));
+        noise.start(now);
+        noise.stop(now + durationSec + 0.02);
+      } catch {
+        // Ignore Web Audio noise synthesis issues gracefully
+      }
+      return;
+    }
+
+    if (typeof window === 'undefined') return;
+
+    // Full 6-phrase "Twinkle, Twinkle, Little Star" melody (C5 major music box)
+    const C5 = 523.25;
+    const D5 = 587.33;
+    const E5 = 659.25;
+    const F5 = 698.46;
+    const G5 = 783.99;
+    const A5 = 880.0;
+
+    const phrases: ReadonlyArray<{
+      lyric: string;
+      notes: ReadonlyArray<readonly [number, number]>; // [freqHz, beatMultiplier]
+    }> = [
+      {
+        lyric: 'Twinkle, twinkle, little star,',
+        notes: [
+          [C5, 1], [C5, 1], [G5, 1], [G5, 1], [A5, 1], [A5, 1], [G5, 2],
+        ],
+      },
+      {
+        lyric: 'How I wonder what you are!',
+        notes: [
+          [F5, 1], [F5, 1], [E5, 1], [E5, 1], [D5, 1], [D5, 1], [C5, 2],
+        ],
+      },
+      {
+        lyric: 'Up above the world so high,',
+        notes: [
+          [G5, 1], [G5, 1], [F5, 1], [F5, 1], [E5, 1], [E5, 1], [D5, 2],
+        ],
+      },
+      {
+        lyric: 'Like a diamond in the sky.',
+        notes: [
+          [G5, 1], [G5, 1], [F5, 1], [F5, 1], [E5, 1], [E5, 1], [D5, 2],
+        ],
+      },
+      {
+        lyric: 'Twinkle, twinkle, little star,',
+        notes: [
+          [C5, 1], [C5, 1], [G5, 1], [G5, 1], [A5, 1], [A5, 1], [G5, 2],
+        ],
+      },
+      {
+        lyric: 'How I wonder what you are...',
+        notes: [
+          [F5, 1], [F5, 1], [E5, 1], [E5, 1], [D5, 1], [D5, 1], [C5, 2.2],
+        ],
+      },
+    ];
+
+    const beatMs = 390;
+    this.lullabyPlaying = true;
+    let cursorMs = 0;
+
+    phrases.forEach((phrase, phraseIdx) => {
+      const phraseStartMs = cursorMs;
+      const lineTimer = window.setTimeout(() => {
+        if (!this.lullabyPlaying) return;
+        onLyricStep?.(phrase.lyric, phraseIdx);
+      }, phraseStartMs);
+      this.lullabyTimers.push(lineTimer);
+
+      let noteOffsetMs = phraseStartMs;
+      phrase.notes.forEach(([freq, beats]) => {
+        const durSec = Math.max(0.28, (beats * beatMs) / 1000 * 0.92);
+        const noteTimer = window.setTimeout(() => {
+          if (!this.lullabyPlaying) return;
+          if (this.muted || (this.ducked && this.duckMode === 'record')) return;
+          const duckScale = this.ducked ? 0.55 : 1;
+          // Warm celesta/music-box bell tone + soft upper octave shimmer
+          this.playTone(freq, durSec, 'sine', 0.072 * duckScale, 0);
+          this.playTone(freq * 2, durSec * 0.55, 'sine', 0.018 * duckScale, 0.012);
+        }, noteOffsetMs);
+        this.lullabyTimers.push(noteTimer);
+        noteOffsetMs += Math.round(beats * beatMs);
+      });
+
+      cursorMs = noteOffsetMs + 220;
     });
 
-    try {
-      const durationSec = 0.95;
-      const length = Math.floor(ctx.sampleRate * durationSec);
-      const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
-      const data = buffer.getChannelData(0);
-      let lastOut = 0;
-      for (let i = 0; i < length; i++) {
-        const white = Math.random() * 2 - 1;
-        lastOut = (lastOut + 0.05 * white) / 1.05;
-        data[i] = lastOut * 1.4;
-      }
+    const endTimer = window.setTimeout(() => {
+      this.lullabyTimers = [];
+      this.lullabyPlaying = false;
+      onComplete?.();
+    }, cursorMs + 300);
+    this.lullabyTimers.push(endTimer);
+  }
 
-      const noise = ctx.createBufferSource();
-      noise.buffer = buffer;
-
-      const filter = ctx.createBiquadFilter();
-      filter.type = 'lowpass';
-      filter.frequency.value = 520;
-
-      const gain = ctx.createGain();
-      const now = ctx.currentTime;
-      gain.gain.setValueAtTime(0.0001, now);
-      gain.gain.linearRampToValueAtTime(0.025, now + 0.16);
-      gain.gain.exponentialRampToValueAtTime(0.0001, now + durationSec);
-
-      noise.connect(filter);
-      filter.connect(gain);
-      gain.connect(this.getOutputNode(ctx));
-      noise.start(now);
-      noise.stop(now + durationSec + 0.02);
-    } catch {
-      // Ignore Web Audio noise synthesis issues gracefully
-    }
+  /** Soft harp & celesta sparkle arpeggio for the magical bedtime Stars wave. */
+  public playStarDanceHarp(): void {
+    if (this.muted || (this.ducked && this.duckMode === 'record')) return;
+    const harpNotes = [523.25, 659.25, 783.99, 987.77, 1046.5, 1318.5, 1567.98];
+    harpNotes.forEach((n, idx) => {
+      this.playTone(n, 0.36, 'sine', 0.055, idx * 0.075);
+      this.playTone(n * 2, 0.18, 'triangle', 0.014, idx * 0.075 + 0.02);
+    });
   }
 
   public playCelebrate(): void {

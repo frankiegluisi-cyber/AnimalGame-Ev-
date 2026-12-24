@@ -120,11 +120,46 @@ const BATH_NUDGE_LINES = [
 ];
 
 let replyTurnCounter = 0;
+const RECENT_LOCAL_REPLY_LIMIT = 4;
+const recentLocalReplies: string[] = [];
+
+function recordRecentReply(line: string): string {
+  recentLocalReplies.push(line);
+  if (recentLocalReplies.length > RECENT_LOCAL_REPLY_LIMIT) {
+    recentLocalReplies.shift();
+  }
+  return line;
+}
 
 function pickRotating<T>(list: readonly T[], offset = 0): T {
   const idx = (replyTurnCounter + offset) % list.length;
   replyTurnCounter += 1;
   return list[idx];
+}
+
+function pickFreshReply(list: readonly string[], offset = 0): string {
+  const len = list.length;
+  if (len === 0) return '';
+  const start = (replyTurnCounter + offset) % len;
+  for (let step = 0; step < len; step += 1) {
+    const candidate = list[(start + step) % len];
+    if (!recentLocalReplies.includes(candidate)) {
+      replyTurnCounter = start + step + 1;
+      return recordRecentReply(candidate);
+    }
+  }
+  // All items in a small list were recently used — pick the least-recently-used candidate
+  let oldestIdx = start;
+  let oldestRank = Number.POSITIVE_INFINITY;
+  for (let i = 0; i < len; i += 1) {
+    const rank = recentLocalReplies.lastIndexOf(list[i]);
+    if (rank < oldestRank) {
+      oldestRank = rank;
+      oldestIdx = i;
+    }
+  }
+  replyTurnCounter = oldestIdx + 1;
+  return recordRecentReply(list[oldestIdx]);
 }
 
 /**
@@ -139,7 +174,7 @@ export function generateLocalReply(
 
   if (/\b(hi|hello|hey|morning|pip|good\s*morning|peek)\b/.test(text)) {
     return {
-      text: pickRotating(GREETING_REPLIES),
+      text: pickFreshReply(GREETING_REPLIES),
       emotion: 'excited',
       cue: 'wave',
     };
@@ -147,7 +182,7 @@ export function generateLocalReply(
 
   if (/\b(eat|food|snack|hungry|yummy|cupcake|waffle|apple|milk|ice\s*cream|nom)\b/.test(text)) {
     return {
-      text: pickRotating(HUNGRY_REPLIES),
+      text: pickFreshReply(HUNGRY_REPLIES),
       emotion: 'hungry',
       cue: 'eat',
       suggestedMode: 'feed',
@@ -156,7 +191,7 @@ export function generateLocalReply(
 
   if (/\b(bath|wash|bubble|soap|water|clean|duck|splash|dirty|wand)\b/.test(text)) {
     return {
-      text: pickRotating(BATH_REPLIES),
+      text: pickFreshReply(BATH_REPLIES),
       emotion: 'excited',
       cue: 'wash',
       suggestedMode: 'bath',
@@ -165,7 +200,7 @@ export function generateLocalReply(
 
   if (/\b(tickle|boop|nose|belly|tummy|ear|paws|feet|laugh|giggle|haha|hehe)\b/.test(text)) {
     return {
-      text: pickRotating(TICKLE_REPLIES),
+      text: pickFreshReply(TICKLE_REPLIES),
       emotion: 'silly',
       cue: 'giggle',
       suggestedMode: 'tickle',
@@ -174,7 +209,7 @@ export function generateLocalReply(
 
   if (/\b(play|ball|toy|hat|crown|bow|shape|star|heart|game|dance|jump|wing|wand|music)\b/.test(text)) {
     return {
-      text: pickRotating(PLAY_REPLIES),
+      text: pickFreshReply(PLAY_REPLIES),
       emotion: 'excited',
       cue: 'play',
       suggestedMode: 'play',
@@ -183,7 +218,7 @@ export function generateLocalReply(
 
   if (/\b(love|cute|hug|kiss|sweet|best|friend|good\s*boy|good\s*girl)\b/.test(text)) {
     return {
-      text: pickRotating(LOVE_REPLIES),
+      text: pickFreshReply(LOVE_REPLIES),
       emotion: 'happy',
       cue: 'purr',
     };
@@ -191,7 +226,7 @@ export function generateLocalReply(
 
   if (/\b(silly|funny|joke|poop|boing|crazy|goofy|woohoo|yay|toot)\b/.test(text)) {
     return {
-      text: pickRotating(SILLY_REPLIES),
+      text: pickFreshReply(SILLY_REPLIES),
       emotion: 'silly',
       cue: 'ear_flop',
     };
@@ -199,7 +234,7 @@ export function generateLocalReply(
 
   if (/\b(dog|cat|duck|cow|lion|roar|meow|woof|quack|moo|dino|butterfly)\b/.test(text)) {
     return {
-      text: pickRotating(ANIMAL_REPLIES),
+      text: pickFreshReply(ANIMAL_REPLIES),
       emotion: 'silly',
       cue: 'jump_happy',
     };
@@ -207,25 +242,31 @@ export function generateLocalReply(
 
   // Gentle meter-aware nudges if a care need is low
   if (meters.hunger < 30) {
-    return {
-      text: `Uh oh, ${petName}'s tummy went rumble-grumble! Can we get a yummy snack?`,
-      emotion: 'hungry',
-      cue: 'eat',
-      suggestedMode: 'feed',
-    };
+    const hungryPrompt = `Uh oh, ${petName}'s tummy went rumble-grumble! Can we get a yummy snack?`;
+    if (!recentLocalReplies.includes(hungryPrompt)) {
+      return {
+        text: recordRecentReply(hungryPrompt),
+        emotion: 'hungry',
+        cue: 'eat',
+        suggestedMode: 'feed',
+      };
+    }
   }
 
   if (meters.hygiene < 30) {
-    return {
-      text: 'Whoopsie, I got a tiny bit messy! Wanna make splishy bubbles?',
-      emotion: 'silly',
-      cue: 'wash',
-      suggestedMode: 'bath',
-    };
+    const bathPrompt = 'Whoopsie, I got a tiny bit messy! Wanna make splishy bubbles?';
+    if (!recentLocalReplies.includes(bathPrompt)) {
+      return {
+        text: recordRecentReply(bathPrompt),
+        emotion: 'silly',
+        cue: 'wash',
+        suggestedMode: 'bath',
+      };
+    }
   }
 
   return {
-    text: pickRotating(GENERAL_REPLIES),
+    text: pickFreshReply(GENERAL_REPLIES),
     emotion: 'happy',
     cue: 'jump_happy',
   };

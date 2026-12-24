@@ -528,6 +528,19 @@ const ROOM_THEME_PACK_VISUALS: Record<string, RoomThemePackVisual> = {
       accent: '#8B72D6',
     },
   },
+  golden_palace: {
+    filterOverlay:
+      'radial-gradient(circle at 50% 16%, rgba(255,226,112,0.28) 0%, rgba(245,184,61,0.16) 55%, rgba(255,244,204,0.1) 100%)',
+    bannerTint: 'rgba(245, 184, 61, 0.2)',
+    sparkleColor: '#FFD44A',
+    landmark: {
+      id: 'landmark-golden-sun-chime',
+      label: 'Golden Sun Chime',
+      cue: 'rainbow_celebrate',
+      spoken: 'Ding-dong-shimmer! Royal Golden Sun Chime sparkles everywhere!',
+      accent: '#F5B83D',
+    },
+  },
 };
 
 export function getRoomThemePackVisual(

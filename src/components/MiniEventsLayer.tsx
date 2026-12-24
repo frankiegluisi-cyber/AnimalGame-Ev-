@@ -120,14 +120,14 @@ export const MiniEventsLayer: React.FC<MiniEventsLayerProps> = ({
             const rect = e.currentTarget.getBoundingClientRect();
             onTapPeekaboo(rect.left + rect.width / 2, rect.top + rect.height / 2);
           }}
-          className="fixed left-1/2 -translate-x-1/2 bottom-[28%] sm:bottom-[30%] z-20 flex flex-col items-center cursor-pointer group focus:outline-none animate-rainbow-treat"
+          className="fixed left-[12%] sm:left-[16%] bottom-[34%] sm:bottom-[36%] z-35 flex flex-col items-center cursor-pointer group focus:outline-none animate-rainbow-treat"
         >
           <span className="mb-1 px-3 py-1 rounded-full bg-[#FFE066] border-2 border-[#2D231E] shadow-[0_3px_0_#2D231E] font-display text-xs sm:text-sm font-extrabold text-[#2D231E]">
             Peek-a-Boo! Tap!
           </span>
           <svg
             viewBox="0 0 180 120"
-            className="w-40 h-28 sm:w-48 sm:h-32 drop-shadow-[0_6px_0_rgba(45,35,30,0.22)] group-hover:scale-105 group-active:scale-95 transition-transform"
+            className="w-32 h-24 sm:w-36 sm:h-28 drop-shadow-[0_6px_0_rgba(45,35,30,0.22)] group-hover:scale-105 group-active:scale-95 transition-transform"
             aria-hidden="true"
           >
             {/* Cozy storybook hedge bush with two peeking sparkles */}
@@ -228,7 +228,7 @@ export const MiniEventsLayer: React.FC<MiniEventsLayerProps> = ({
                 rect.top + rect.height / 2
               );
             }}
-            className="fixed left-3 sm:left-6 top-[32%] sm:top-[30%] z-25 flex flex-col items-center justify-center min-w-[78px] min-h-[78px] p-2 rounded-[26px] bg-[#FFFDF7] border-[3px] border-[#2D231E] shadow-[0_5px_0_#2D231E] active:translate-y-[2px] active:scale-95 transition-transform cursor-pointer animate-playdate-wave"
+            className="fixed right-3 sm:right-6 top-[22%] sm:top-[20%] z-35 flex flex-col items-center justify-center min-w-[78px] min-h-[78px] p-2 rounded-[26px] bg-[#FFFDF7] border-[3px] border-[#2D231E] shadow-[0_5px_0_#2D231E] active:translate-y-[2px] active:scale-95 transition-transform cursor-pointer animate-playdate-wave"
           >
             <span className="px-2 py-0.5 mb-0.5 rounded-full bg-[#FFE066] border border-[#2D231E] font-display text-[10px] font-extrabold text-[#2D231E]">
               Hi! Wave!

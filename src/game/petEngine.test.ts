@@ -33,6 +33,7 @@ import {
   validateStructuredReply,
   WARDROBE_CATALOG,
 } from './petEngine';
+import { generateLocalReply } from './localCompanion';
 
 test('clampMeter bounds values cleanly between 0 and 100', () => {
   assert.equal(clampMeter(-12), 0);
@@ -356,12 +357,15 @@ test('each of the 6 pets resolves a unique voice profile, species favorite foods
 test('rebalanced Room, Fun, and Wardrobe catalogs plus unlock/toggle deduction', () => {
   assert.deepEqual(
     ROOM_THEME_CATALOG.map((t) => t.cost),
-    [0, 85, 135, 220]
+    [0, 85, 135, 220, 280]
   );
+  assert.equal(ROOM_THEME_CATALOG[ROOM_THEME_CATALOG.length - 1].id, 'golden_palace');
   assert.deepEqual(
     FUN_SHOP_CATALOG.map((f) => f.cost),
-    [30, 40, 50, 80, 100, 120]
+    [30, 40, 50, 80, 100, 120, 160]
   );
+  assert.equal(FUN_SHOP_CATALOG[FUN_SHOP_CATALOG.length - 1].id, 'golden_star_wand');
+  assert.equal(MYSTERY_PET_CATALOG[MYSTERY_PET_CATALOG.length - 1].id, 'luma');
   for (const w of WARDROBE_CATALOG) {
     assert.ok(w.cost >= 15 && w.cost <= 45);
   }
@@ -412,6 +416,30 @@ test('rebalanced Room, Fun, and Wardrobe catalogs plus unlock/toggle deduction',
   assert.equal(toggledOn.status, 'toggled_on');
   assert.equal(toggledOn.state.coins, 50);
   assert.equal(toggledOn.state.activeTrail, 'rainbow_trail');
+});
+
+test('buildPetSystemPrompt includes anti-repeat rule and generateLocalReply avoids repeating recent fallback lines', () => {
+  const prompt = buildPetSystemPrompt('Pip', {
+    petId: 'pip',
+    species: 'Fox-Kit',
+  });
+  assert.match(prompt, /Never repeat or closely paraphrase/i);
+
+  const replies: string[] = [];
+  for (let i = 0; i < 4; i++) {
+    const res = generateLocalReply('look at that cool dinosaur', 'Pip', {
+      hunger: 80,
+      happiness: 85,
+      energy: 80,
+      hygiene: 90,
+    });
+    replies.push(res.text);
+  }
+  assert.equal(
+    new Set(replies).size,
+    4,
+    '4 consecutive local fallback replies on the same prompt should all be distinct'
+  );
 });
 
 test('applyCareAction returns unified CARE_COIN_REWARDS and awards favorite snack bonus', () => {

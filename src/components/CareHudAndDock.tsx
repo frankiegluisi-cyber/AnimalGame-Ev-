@@ -162,7 +162,7 @@ function VoiceStatusIndicator({
       }
       data-testid="voice-status-indicator"
       data-voice-status={status}
-      className={`select-none inline-flex items-center gap-1.5 min-h-[42px] px-2.5 sm:px-3 py-1 rounded-full border-2 shadow-sm text-xs font-display font-extrabold text-[#2D231E] transition-all duration-150 ${pillRingClass} ${
+      className={`select-none inline-flex items-center gap-1.5 min-h-[52px] px-2.5 sm:px-3 py-1 rounded-full border-2 shadow-sm text-xs font-display font-extrabold text-[#2D231E] transition-all duration-150 ${pillRingClass} ${
         isInteractive ? 'pointer-events-auto' : 'pointer-events-none'
       }`}
     >
@@ -921,10 +921,8 @@ export const CareHudAndDock: React.FC<CareHudAndDockProps> = ({
         const ringOpacity = 0.38 + clampedLevel * 0.58;
         return (
           <div
-            className={`fixed left-2 sm:left-5 -translate-y-1/2 z-30 pointer-events-auto flex flex-col items-center gap-2 transition-[top] duration-300 ${
-              petAnchoredCorner
-                ? 'top-[58%] sm:top-[56%]'
-                : 'top-[46%] sm:top-[48%]'
+            className={`fixed bottom-[152px] sm:bottom-[142px] left-2 sm:left-4 z-30 pointer-events-auto flex flex-col items-center gap-2 transition-all duration-300 ${
+              petAnchoredCorner ? 'opacity-95' : ''
             }`}
           >
             {/* Gentle Icon-Only Mic Fallback Cue (no scary text or jargon) */}
@@ -964,7 +962,7 @@ export const CareHudAndDock: React.FC<CareHudAndDockProps> = ({
                 e.currentTarget.blur();
                 onToggleParrotEcho();
               }}
-              className={`relative flex flex-col items-center justify-center gap-1 min-w-[88px] min-h-[88px] sm:min-w-[104px] sm:min-h-[104px] px-2.5 py-2.5 rounded-[30px] border-[3px] border-[#2D231E] font-display text-xs sm:text-base font-extrabold cursor-pointer touch-manipulation select-none active:scale-95 transition-all duration-150 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#F5A623] ${
+              className={`relative flex flex-col items-center justify-center gap-0.5 min-w-[68px] min-h-[68px] sm:min-w-[76px] sm:min-h-[76px] px-2 py-1.5 rounded-[24px] border-[3px] border-[#2D231E] font-display text-[11px] sm:text-xs font-extrabold cursor-pointer touch-manipulation select-none active:scale-95 transition-all duration-150 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#F5A623] ${
                 parrotEchoState === 'listening'
                   ? 'bg-[#2BA89E] text-[#FFFDF7] ring-[6px] ring-[#64E6DA]/90 shadow-[0_5px_0_#2D231E,0_0_32px_rgba(43,168,158,0.88)]'
                   : parrotEchoState === 'talking'

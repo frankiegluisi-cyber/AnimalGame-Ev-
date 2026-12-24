@@ -395,6 +395,16 @@ export const ShopModal: React.FC<ShopModalProps> = ({
                   <circle cx="50" cy="48" r="3" fill="#7BE3D9" />
                 </svg>
               );
+            case 'golden_palace':
+              return (
+                <svg viewBox="0 0 64 64" className="w-14 h-14" aria-hidden="true">
+                  <path d="M12 28 L20 14 L32 22 L44 14 L52 28 V48 H12 Z" fill="#FFD44A" stroke="#2D231E" strokeWidth="2.8" strokeLinejoin="round" />
+                  <path d="M24 48 V35 C24 30, 40 30, 40 35 V48" fill="#FFF7CC" stroke="#2D231E" strokeWidth="2.5" />
+                  <circle cx="32" cy="12" r="5" fill="#FFF3A1" stroke="#2D231E" strokeWidth="2.2" />
+                  <circle cx="14" cy="14" r="2.5" fill="#FFE066" />
+                  <circle cx="50" cy="14" r="2.5" fill="#FFE066" />
+                </svg>
+              );
             case 'classic_cottage':
             default:
               return (
@@ -462,6 +472,16 @@ export const ShopModal: React.FC<ShopModalProps> = ({
                   <path d="M32 32 L46 48 C38 52, 30 46, 32 32 Z" fill="#2BA89E" stroke="#2D231E" strokeWidth="2.4" />
                   <path d="M32 32 L16 46 C12 38, 18 30, 32 32 Z" fill="#9D7DE0" stroke="#2D231E" strokeWidth="2.4" />
                   <circle cx="32" cy="32" r="5" fill="#FFFDF7" stroke="#2D231E" strokeWidth="2.4" />
+                </svg>
+              );
+            case 'golden_star_wand':
+              return (
+                <svg viewBox="0 0 64 64" className="w-14 h-14" aria-hidden="true">
+                  <path d="M13 53 L33 33" stroke="#D9821E" strokeWidth="6.5" strokeLinecap="round" />
+                  <path d="M13 53 L33 33" stroke="#FFE066" strokeWidth="3" strokeLinecap="round" />
+                  <path d="M40 8 L44 19 L56 20 L46 27 L49 38 L40 32 L31 38 L34 27 L24 20 L36 19 Z" fill="#FFD44A" stroke="#2D231E" strokeWidth="2.6" strokeLinejoin="round" />
+                  <circle cx="19" cy="20" r="3.5" fill="#FFF3A1" stroke="#2D231E" strokeWidth="1.6" />
+                  <circle cx="52" cy="44" r="3" fill="#FF9ED6" stroke="#2D231E" strokeWidth="1.5" />
                 </svg>
               );
             case 'bubble_machine':
@@ -586,16 +606,10 @@ export const ShopModal: React.FC<ShopModalProps> = ({
               </button>
             </div>
 
-            {/* TAB 1: PETS (Legendary Golden Unicorn in slot #1 + Pip + Mystery Eggs) */}
+            {/* TAB 1: PETS (Pip + Mystery Eggs + Golden Luma in final showcase slot) */}
             {activeTab === 'pets' && (
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-                {[...MYSTERY_PET_CATALOG]
-                  .sort((a, b) => {
-                    if (a.tier === 'legendary' && b.tier !== 'legendary') return -1;
-                    if (a.tier !== 'legendary' && b.tier === 'legendary') return 1;
-                    return 0;
-                  })
-                  .map((pet) => {
+                {MYSTERY_PET_CATALOG.map((pet) => {
                     const isUnlocked =
                       pet.id === 'pip' || unlockedPetIds.includes(pet.id);
                     const isActive = activePetId === pet.id;
@@ -663,7 +677,7 @@ export const ShopModal: React.FC<ShopModalProps> = ({
                               className="relative z-10 inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#FFD44A] border-2 border-[#2D231E] font-display text-[10px] sm:text-[11px] font-black text-[#2D231E] shadow-xs"
                             >
                               <Crown className="w-3 h-3 text-[#B87412]" aria-hidden="true" />
-                              <span>DREAM PET</span>
+                              <span>#1 Grand Prize</span>
                             </span>
                           </>
                         )}
@@ -765,6 +779,7 @@ export const ShopModal: React.FC<ShopModalProps> = ({
                     guideTarget?.tab === 'rooms' &&
                     guideTarget.id === theme.id;
                   const tierBadge = getShopTierBadge(theme.priceTier);
+                  const isGoldenShowcase = theme.id === 'golden_palace';
 
                   return (
                     <button
@@ -782,14 +797,16 @@ export const ShopModal: React.FC<ShopModalProps> = ({
                         }
                         onSelectOrUnlockRoomTheme?.(theme.id);
                       }}
-                      className={`relative flex flex-col items-center justify-between gap-2.5 p-4 min-h-[200px] rounded-[26px] border-[3px] border-[#2D231E] text-center cursor-pointer active:scale-95 transition-all ${
-                        isActive
-                          ? 'bg-[#F0ECFF] shadow-[0_5px_0_#2D231E] ring-4 ring-[#8B72D6]/45'
-                          : isUnlocked
-                            ? 'bg-[#FAF2E3] shadow-[0_4px_0_#2D231E] hover:bg-[#F5E7CE]'
-                            : isAffordableUnowned
-                              ? 'bg-[#FFF8DC] shadow-[0_5px_0_#2D231E] ring-4 ring-[#FFD44A]/85 animate-gold-hint-outline hover:bg-[#FFF0BD]'
-                              : 'bg-[#F5EFE6] shadow-[0_4px_0_#2D231E]'
+                      className={`relative overflow-hidden flex flex-col items-center justify-between gap-2.5 p-4 min-h-[200px] rounded-[26px] border-[3px] text-center cursor-pointer active:scale-95 transition-all ${
+                        isGoldenShowcase && !isActive
+                          ? 'border-[#B87412] bg-gradient-to-b from-[#FFFDF0] via-[#FFF6D1] to-[#FFECB0] ring-4 ring-[#FFD44A] shadow-[0_0_20px_rgba(255,212,74,0.72)] hover:brightness-105'
+                          : isActive
+                            ? 'border-[#2D231E] bg-[#F0ECFF] shadow-[0_5px_0_#2D231E] ring-4 ring-[#8B72D6]/45'
+                            : isUnlocked
+                              ? 'border-[#2D231E] bg-[#FAF2E3] shadow-[0_4px_0_#2D231E] hover:bg-[#F5E7CE]'
+                              : isAffordableUnowned
+                                ? 'border-[#2D231E] bg-[#FFF8DC] shadow-[0_5px_0_#2D231E] ring-4 ring-[#FFD44A]/85 animate-gold-hint-outline hover:bg-[#FFF0BD]'
+                                : 'border-[#2D231E] bg-[#F5EFE6] shadow-[0_4px_0_#2D231E]'
                       } ${isWiggling ? 'animate-snap-wiggle' : ''}`}
                     >
                       {isGuided && (
@@ -810,6 +827,11 @@ export const ShopModal: React.FC<ShopModalProps> = ({
                           >
                             <Star className="w-3 h-3 fill-[#FFE066] text-[#FFE066]" aria-hidden="true" />
                             <span>You can get this!</span>
+                          </span>
+                        ) : isGoldenShowcase ? (
+                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#FFD44A] border-2 border-[#2D231E] font-display text-[10px] font-black text-[#2D231E]">
+                            <Crown className="w-3 h-3 text-[#B87412]" aria-hidden="true" />
+                            <span>Golden Showcase</span>
                           </span>
                         ) : (
                           theme.cost > 0 && (
@@ -919,6 +941,7 @@ export const ShopModal: React.FC<ShopModalProps> = ({
                     guideTarget?.tab === 'fun' &&
                     guideTarget.id === upgrade.id;
                   const tierBadge = getShopTierBadge(upgrade.priceTier);
+                  const isGoldenShowcase = upgrade.id === 'golden_star_wand';
 
                   return (
                     <button
@@ -936,14 +959,16 @@ export const ShopModal: React.FC<ShopModalProps> = ({
                         }
                         onSelectOrUnlockFun?.(upgrade.id);
                       }}
-                      className={`relative flex flex-col items-center justify-between gap-2 p-3.5 min-h-[200px] rounded-[24px] border-[3px] border-[#2D231E] text-center cursor-pointer active:scale-95 transition-all ${
-                        isTrailActive
-                          ? 'bg-[#FFF7DC] shadow-[0_5px_0_#2D231E] ring-4 ring-[#F5B83D]/50'
-                          : isUnlocked
-                            ? 'bg-[#FAF2E3] shadow-[0_4px_0_#2D231E]'
-                            : isAffordableUnowned
-                              ? 'bg-[#FFF8DC] shadow-[0_5px_0_#2D231E] ring-4 ring-[#FFD44A]/85 animate-gold-hint-outline hover:bg-[#FFF0BD]'
-                              : 'bg-[#F5EFE6] shadow-[0_4px_0_#2D231E]'
+                      className={`relative overflow-hidden flex flex-col items-center justify-between gap-2 p-3.5 min-h-[200px] rounded-[24px] border-[3px] text-center cursor-pointer active:scale-95 transition-all ${
+                        isGoldenShowcase && !isTrailActive
+                          ? 'border-[#B87412] bg-gradient-to-b from-[#FFFDF0] via-[#FFF6D1] to-[#FFECB0] ring-4 ring-[#FFD44A] shadow-[0_0_20px_rgba(255,212,74,0.72)] hover:brightness-105'
+                          : isTrailActive
+                            ? 'border-[#2D231E] bg-[#FFF7DC] shadow-[0_5px_0_#2D231E] ring-4 ring-[#F5B83D]/50'
+                            : isUnlocked
+                              ? 'border-[#2D231E] bg-[#FAF2E3] shadow-[0_4px_0_#2D231E]'
+                              : isAffordableUnowned
+                                ? 'border-[#2D231E] bg-[#FFF8DC] shadow-[0_5px_0_#2D231E] ring-4 ring-[#FFD44A]/85 animate-gold-hint-outline hover:bg-[#FFF0BD]'
+                                : 'border-[#2D231E] bg-[#F5EFE6] shadow-[0_4px_0_#2D231E]'
                       } ${isWiggling ? 'animate-snap-wiggle' : ''}`}
                     >
                       {isGuided && (
@@ -963,6 +988,11 @@ export const ShopModal: React.FC<ShopModalProps> = ({
                         >
                           <Star className="w-3 h-3 fill-[#FFE066] text-[#FFE066]" aria-hidden="true" />
                           <span>You can get this!</span>
+                        </span>
+                      ) : isGoldenShowcase ? (
+                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#FFD44A] border-2 border-[#2D231E] font-display text-[10px] font-black text-[#2D231E]">
+                          <Crown className="w-3 h-3 text-[#B87412]" aria-hidden="true" />
+                          <span>Golden Toy</span>
                         </span>
                       ) : (
                         <span
