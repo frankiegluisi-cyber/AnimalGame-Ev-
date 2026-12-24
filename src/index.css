@@ -551,6 +551,68 @@
   animation: goldShimmerSweep 2.8s ease-in-out infinite;
 }
 
+@keyframes goldHintOutlinePulse {
+  0%, 100% {
+    box-shadow: 0 0 0 2px rgba(255, 212, 74, 0.55), 0 0 14px 2px rgba(245, 184, 61, 0.28);
+  }
+  50% {
+    box-shadow: 0 0 0 5px rgba(255, 212, 74, 0.78), 0 0 22px 6px rgba(245, 184, 61, 0.45);
+  }
+}
+
+@keyframes goldShopPulse {
+  0%, 100% {
+    box-shadow: 0 4px 0 #2d231e, 0 0 0 2px rgba(255, 212, 74, 0.72), 0 0 16px rgba(245, 184, 61, 0.42);
+  }
+  50% {
+    box-shadow: 0 4px 0 #2d231e, 0 0 0 8px rgba(255, 212, 74, 0.25), 0 0 28px rgba(255, 212, 74, 0.85);
+  }
+}
+
+@keyframes guideArrowBounce {
+  0%, 100% {
+    transform: translateY(0px) scale(1);
+  }
+  50% {
+    transform: translateY(7px) scale(1.08);
+  }
+}
+
+@keyframes favoriteHeartBurst {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, 6px) scale(0.55);
+  }
+  28% {
+    opacity: 1;
+    transform: translate(-50%, -14px) scale(1.16);
+  }
+  75% {
+    opacity: 1;
+    transform: translate(-50%, -26px) scale(1.02);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -46px) scale(0.86);
+  }
+}
+
+.animate-gold-hint-outline {
+  animation: goldHintOutlinePulse 1.7s ease-in-out infinite;
+}
+
+.animate-gold-shop-pulse {
+  animation: goldShopPulse 1.65s ease-in-out infinite;
+}
+
+.animate-guide-arrow-bounce {
+  animation: guideArrowBounce 0.95s ease-in-out infinite;
+}
+
+.animate-favorite-heart-burst {
+  animation: favoriteHeartBurst 1.15s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-float-gentle,
   .animate-pop-in,
@@ -578,7 +640,11 @@
   .animate-shooting-star,
   .animate-bird-fly,
   .animate-crumb-burst,
-  .animate-gold-shimmer {
+  .animate-gold-shimmer,
+  .animate-gold-hint-outline,
+  .animate-gold-shop-pulse,
+  .animate-guide-arrow-bounce,
+  .animate-favorite-heart-burst {
     animation: none;
   }
 }

@@ -43,6 +43,7 @@ interface CareHudAndDockProps {
   activePetId?: string;
   coins: number;
   unlockedPetIds?: readonly string[];
+  shopHasAffordable?: boolean;
   activeMode: ActiveMode;
   shimmerMode?: ActiveMode | null;
   muted: boolean;
@@ -219,6 +220,7 @@ export const CareHudAndDock: React.FC<CareHudAndDockProps> = ({
   activePetId = 'pip',
   coins,
   unlockedPetIds = ['pip'],
+  shopHasAffordable = false,
   activeMode,
   shimmerMode = null,
   muted,
@@ -409,12 +411,13 @@ export const CareHudAndDock: React.FC<CareHudAndDockProps> = ({
       <div className="flex items-center justify-between gap-2 pointer-events-none">
         {/* Top-Left: Prominent Joyful Shop / Coin Jar + Compact Voice Dot + Name Pill */}
         <div className="flex items-center gap-1.5 sm:gap-2 pointer-events-auto min-w-0">
-          {/* Prominent Joyful Shop / Coin Jar Button */}
+          {/* Prominent Joyful Shop / Coin Jar Button (pulses gold whenever any shop item is affordable) */}
           <button
             type="button"
             data-testid="coin-counter"
             data-jar-full={isCoinJarFull ? 'true' : 'false'}
             data-can-hatch={canHatchNext ? 'true' : 'false'}
+            data-shop-affordable={shopHasAffordable || canHatchNext ? 'true' : 'false'}
             onClick={(e) => {
               e.currentTarget.blur();
               onOpenShop?.();
@@ -423,11 +426,13 @@ export const CareHudAndDock: React.FC<CareHudAndDockProps> = ({
             title={
               canHatchNext && nextLockedPet
                 ? `Open Pet Shop — ready to hatch ${nextLockedPet.eggLabel}!`
-                : 'Open Pet Shop'
+                : shopHasAffordable
+                  ? 'Open Pet Shop — new unlock ready!'
+                  : 'Open Pet Shop'
             }
             className={`relative flex items-center gap-2 min-h-[56px] px-3 sm:px-4 py-1.5 rounded-[24px] backdrop-blur-[2px] border-[3px] border-[#2D231E] font-display font-extrabold text-[#B87412] tabular-nums whitespace-nowrap transition-all duration-200 cursor-pointer active:scale-95 ${
-              isCoinJarFull
-                ? 'bg-[#FFF5CC]/98 shadow-[0_4px_0_#2D231E,0_0_18px_rgba(255,212,74,0.85)] ring-4 ring-[#FFD44A]/80 hover:bg-[#FFEFA8]'
+              shopHasAffordable || isCoinJarFull
+                ? 'bg-[#FFF5CC]/98 ring-4 ring-[#FFD44A]/80 hover:bg-[#FFEFA8] animate-gold-shop-pulse'
                 : 'bg-[#FFFDF7]/96 shadow-[0_4px_0_#2D231E] hover:bg-[#FFF5D6]'
             } ${coinBump ? 'scale-110 bg-[#FFF4CC]' : 'scale-100'}`}
           >
@@ -449,7 +454,7 @@ export const CareHudAndDock: React.FC<CareHudAndDockProps> = ({
                   y={29 - coinJarFillHeight}
                   width="20"
                   height="22"
-                  fill={isCoinJarFull ? '#FFCC33' : '#FFD44A'}
+                  fill={shopHasAffordable || isCoinJarFull ? '#FFCC33' : '#FFD44A'}
                 />
                 <path
                   d="M14 14 L15.4 17.2 L18.8 17.6 L16.2 19.8 L17 23 L14 21.3 L11 23 L11.8 19.8 L9.2 17.6 L12.6 17.2 Z"
@@ -461,17 +466,20 @@ export const CareHudAndDock: React.FC<CareHudAndDockProps> = ({
               {/* Glass shine highlight */}
               <path d="M8 11 V23" stroke="#FFFFFF" strokeWidth="2" strokeLinecap="round" opacity="0.7" />
             </svg>
-            <span className="text-base sm:text-xl leading-none">{coins}</span>
+            <span data-testid="hud-coin-value" className="text-base sm:text-xl leading-none">
+              {coins}
+            </span>
             <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-[#FFD44A] border-2 border-[#2D231E] text-xs sm:text-sm font-extrabold text-[#2D231E] shadow-[0_2px_0_rgba(45,35,30,0.2)]">
               <ShoppingBag className="w-4 h-4 sm:w-5 sm:h-5 shrink-0" aria-hidden="true" />
               <span>Shop</span>
             </span>
-            {canHatchNext && (
+            {(shopHasAffordable || canHatchNext) && (
               <span
                 aria-hidden="true"
+                data-testid="shop-affordable-badge"
                 className="pointer-events-none absolute -top-2 -right-2 w-6 h-6 rounded-full bg-[#F4715E] border-2 border-[#2D231E] text-xs font-black text-white flex items-center justify-center shadow-sm animate-bounce"
               >
-                !
+                ★
               </span>
             )}
             {coinBump && (
@@ -977,7 +985,11 @@ export const CareHudAndDock: React.FC<CareHudAndDockProps> = ({
                     isActive
                       ? `${btn.activeBg} -translate-y-1 shadow-[0_5px_0_#2D231E] ring-4 ${btn.ringColor}`
                       : `${btn.idleBg} shadow-[0_4px_0_#2D231E] hover:-translate-y-0.5`
-                  } ${isShimmering ? 'animate-nudge-shimmer' : ''}`}
+                  } ${
+                    isShimmering
+                      ? 'animate-nudge-shimmer ring-4 ring-[#FFD44A]/70'
+                      : ''
+                  }`}
                 >
                   {/* Soft candy-pill top gloss highlight */}
                   <span

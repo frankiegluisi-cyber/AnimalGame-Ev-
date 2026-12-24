@@ -1,4 +1,8 @@
 import React, { useEffect, useState } from 'react';
+import {
+  GOLD_HINT_FADE_START_MS,
+  GOLD_HINT_TOTAL_MS,
+} from '../game/update1Helpers';
 
 export type GuideSegment =
   | 'feed'
@@ -13,6 +17,7 @@ export type GuideSegment =
 
 interface EnchantedGuideLineProps {
   segment: GuideSegment | null;
+  cravedSnackId?: string | null;
   onAutoFadeComplete: () => void;
 }
 
@@ -23,6 +28,9 @@ interface GuideGeometry {
   spots?: Array<{ x: number; y: number }>;
   accentColor: string;
 }
+
+const GOLD_HINT_GLOW = '#FFD44A';
+const GOLD_HINT_WARM = '#F5B83D';
 
 function getCenter(selector: string): { x: number; y: number; rect: DOMRect } | null {
   if (typeof document === 'undefined') return null;
@@ -37,7 +45,10 @@ function getCenter(selector: string): { x: number; y: number; rect: DOMRect } | 
   };
 }
 
-function computeGuideGeometry(segment: GuideSegment): GuideGeometry | null {
+function computeGuideGeometry(
+  segment: GuideSegment,
+  cravedSnackId?: string | null
+): GuideGeometry | null {
   const pip = getCenter('[data-testid="pip-drop-zone"]');
   if (!pip) return null;
 
@@ -57,12 +68,15 @@ function computeGuideGeometry(segment: GuideSegment): GuideGeometry | null {
       pathD: `M ${startX} ${startY} Q ${ctrlX} ${ctrlY} ${bed.x} ${bed.y}`,
       startPoint: { x: startX, y: startY },
       endPoint: { x: bed.x, y: bed.y },
-      accentColor: '#FFE082',
+      accentColor: GOLD_HINT_GLOW,
     };
   }
 
   if (segment === 'feed') {
     const food =
+      (cravedSnackId
+        ? getCenter(`[data-testid="food-item-${cravedSnackId}"]`)
+        : null) ??
       getCenter('[data-testid^="food-item-"]') ??
       getCenter('[data-testid="feed-tray"]');
     if (!food) return null;
@@ -73,7 +87,7 @@ function computeGuideGeometry(segment: GuideSegment): GuideGeometry | null {
       pathD: `M ${start.x} ${start.y} Q ${ctrlX} ${ctrlY} ${pipMouthX} ${pipMouthY}`,
       startPoint: start,
       endPoint: { x: pipMouthX, y: pipMouthY },
-      accentColor: '#FF8A65',
+      accentColor: GOLD_HINT_GLOW,
     };
   }
 
@@ -87,7 +101,7 @@ function computeGuideGeometry(segment: GuideSegment): GuideGeometry | null {
       pathD: `M ${start.x} ${start.y} Q ${sponge.x - 40} ${pipBellyY + 35} ${leftCheekX} ${pipBellyY} C ${leftCheekX + 20} ${pipBellyY - 46}, ${rightCheekX - 18} ${pipBellyY + 38}, ${rightCheekX} ${pipMouthY + 12}`,
       startPoint: start,
       endPoint: { x: rightCheekX, y: pipMouthY + 12 },
-      accentColor: '#4CC2E0',
+      accentColor: GOLD_HINT_GLOW,
     };
   }
 
@@ -102,7 +116,7 @@ function computeGuideGeometry(segment: GuideSegment): GuideGeometry | null {
       pathD: `M ${startX} ${startY} Q ${ctrlX} ${ctrlY} ${waterBtn.x} ${waterBtn.y - 16}`,
       startPoint: { x: startX, y: startY },
       endPoint: { x: waterBtn.x, y: waterBtn.y },
-      accentColor: '#2BA89E',
+      accentColor: GOLD_HINT_GLOW,
     };
   }
 
@@ -117,7 +131,7 @@ function computeGuideGeometry(segment: GuideSegment): GuideGeometry | null {
     return {
       pathD: `M ${a.x} ${a.y} Q ${a.x + 28} ${(a.y + b.y) / 2} ${b.x} ${b.y} Q ${b.x - 36} ${(b.y + c.y) / 2} ${c.x} ${c.y} Q ${pipMouthX + 52} ${pipBellyY} ${d.x} ${d.y}`,
       spots,
-      accentColor: '#F5B83D',
+      accentColor: GOLD_HINT_WARM,
     };
   }
 
@@ -140,7 +154,7 @@ function computeGuideGeometry(segment: GuideSegment): GuideGeometry | null {
       pathD: `M ${start.x} ${start.y} Q ${ctrlX} ${ctrlY} ${target.x} ${target.y + 10}`,
       startPoint: start,
       endPoint: { x: target.x, y: target.y },
-      accentColor: '#F5B83D',
+      accentColor: GOLD_HINT_GLOW,
     };
   }
 
@@ -154,7 +168,7 @@ function computeGuideGeometry(segment: GuideSegment): GuideGeometry | null {
       pathD: `M ${start.x} ${start.y} Q ${ctrlX} ${ctrlY} ${pipMouthX} ${pipMouthY}`,
       startPoint: start,
       endPoint: { x: pipMouthX, y: pipMouthY },
-      accentColor: '#2BA89E',
+      accentColor: GOLD_HINT_GLOW,
     };
   }
 
@@ -188,7 +202,7 @@ function computeGuideGeometry(segment: GuideSegment): GuideGeometry | null {
       pathD: `M ${nearest.x} ${nearest.y} Q ${ctrlX} ${ctrlY} ${lidX} ${lidY}`,
       startPoint: nearest,
       endPoint: { x: lidX, y: lidY },
-      accentColor: '#58C472',
+      accentColor: GOLD_HINT_GLOW,
     };
   }
 
@@ -202,16 +216,17 @@ function computeGuideGeometry(segment: GuideSegment): GuideGeometry | null {
     pathD: `M ${start.x} ${start.y} Q ${ctrlX} ${ctrlY} ${pipMouthX} ${pipHeadY}`,
     startPoint: start,
     endPoint: { x: pipMouthX, y: pipHeadY },
-    accentColor: '#9D7DE0',
+    accentColor: GOLD_HINT_GLOW,
   };
 }
 
 /**
- * Enchanted semi-transparent glowing guiding path that shows toddlers what to drag or tap,
- * playing cleanly once per segment and auto-fading after ~3.5s (or immediately on interaction).
+ * Brief, subtle semi-transparent gold glowing guiding arc that shows toddlers what to tap or drag,
+ * gently auto-fading after ~7 seconds if ignored (or immediately on interaction).
  */
 export const EnchantedGuideLine: React.FC<EnchantedGuideLineProps> = ({
   segment,
+  cravedSnackId = null,
   onAutoFadeComplete,
 }) => {
   const [geom, setGeom] = useState<GuideGeometry | null>(null);
@@ -229,7 +244,7 @@ export const EnchantedGuideLine: React.FC<EnchantedGuideLineProps> = ({
     setFading(false);
 
     const measure = () => {
-      const next = computeGuideGeometry(segment);
+      const next = computeGuideGeometry(segment, cravedSnackId);
       if (next) setGeom(next);
     };
 
@@ -241,11 +256,11 @@ export const EnchantedGuideLine: React.FC<EnchantedGuideLineProps> = ({
 
     const fadeTimer = window.setTimeout(() => {
       setFading(true);
-    }, 3050);
+    }, GOLD_HINT_FADE_START_MS);
 
     const doneTimer = window.setTimeout(() => {
       onAutoFadeComplete();
-    }, 3550);
+    }, GOLD_HINT_TOTAL_MS);
 
     return () => {
       cancelAnimationFrame(raf1);
@@ -254,9 +269,9 @@ export const EnchantedGuideLine: React.FC<EnchantedGuideLineProps> = ({
       window.clearTimeout(doneTimer);
       window.removeEventListener('resize', measure);
     };
-  }, [segment, onAutoFadeComplete]);
+  }, [segment, cravedSnackId, onAutoFadeComplete]);
 
-  // Smooth 60 FPS drifting star along the measured SVG curve (2 gentle 1.65s loops)
+  // Smooth 60 FPS drifting gold star along the measured SVG curve until ~7s fade
   useEffect(() => {
     if (!geom || !pathRef.current || !starRef.current) return;
     const pathEl = pathRef.current;
@@ -269,21 +284,20 @@ export const EnchantedGuideLine: React.FC<EnchantedGuideLineProps> = ({
     }
     if (totalLen <= 0) return;
 
-    const loopMs = 1650;
+    const loopMs = 1750;
     const startTime = performance.now();
     let frameId = 0;
 
     const step = (now: number) => {
       const elapsed = now - startTime;
       const loopProgress = (elapsed % loopMs) / loopMs;
-      // Smooth ease-in-out curve
       const eased =
         loopProgress < 0.5
           ? 2 * loopProgress * loopProgress
           : 1 - Math.pow(-2 * loopProgress + 2, 2) / 2;
       const pt = pathEl.getPointAtLength(eased * totalLen);
       starEl.setAttribute('transform', `translate(${pt.x.toFixed(1)}, ${pt.y.toFixed(1)})`);
-      if (elapsed < loopMs * 2.15) {
+      if (elapsed < GOLD_HINT_TOTAL_MS) {
         frameId = requestAnimationFrame(step);
       }
     };
@@ -305,43 +319,43 @@ export const EnchantedGuideLine: React.FC<EnchantedGuideLineProps> = ({
       data-testid="enchanted-guide-line"
       data-guide-segment={segment}
       aria-hidden="true"
-      className={`fixed inset-0 z-40 pointer-events-none transition-opacity duration-500 ${
+      className={`fixed inset-0 z-40 pointer-events-none transition-opacity duration-600 ${
         fading ? 'opacity-0' : 'opacity-100'
       }`}
     >
       <svg className="w-full h-full overflow-visible">
-        {/* Soft luminous layered under-glow */}
+        {/* Subtle semi-transparent gold layered under-glow */}
         <path
           d={geom.pathD}
           fill="none"
-          stroke={geom.accentColor}
-          strokeWidth="18"
+          stroke={GOLD_HINT_WARM}
+          strokeWidth="16"
           strokeLinecap="round"
-          opacity="0.16"
+          opacity="0.14"
         />
         <path
           d={geom.pathD}
           fill="none"
           stroke={geom.accentColor}
-          strokeWidth="10"
+          strokeWidth="8.5"
           strokeLinecap="round"
           opacity="0.28"
         />
 
-        {/* Animated sparkling dotted guide arc */}
+        {/* Animated sparkling gold-tinted dotted guide arc */}
         <path
           ref={pathRef}
           d={geom.pathD}
           fill="none"
-          stroke="#FFFDF7"
-          strokeWidth="5"
+          stroke="#FFF7CC"
+          strokeWidth="4"
           strokeLinecap="round"
           strokeDasharray="10 12"
-          opacity="0.92"
+          opacity="0.78"
           className="animate-guide-dash"
         />
 
-        {/* Soft pulsing start halo showing where the drag/tap begins */}
+        {/* Soft pulsing start halo showing where tap/drag begins */}
         {geom.startPoint && (
           <g transform={`translate(${geom.startPoint.x}, ${geom.startPoint.y})`}>
             <circle
@@ -350,11 +364,7 @@ export const EnchantedGuideLine: React.FC<EnchantedGuideLineProps> = ({
               opacity="0.24"
               className="animate-spot-twinkle"
             />
-            <circle
-              r="9"
-              fill="#FFFDF7"
-              opacity="0.72"
-            />
+            <circle r="8" fill="#FFF7CC" opacity="0.65" />
           </g>
         )}
 
@@ -370,38 +380,38 @@ export const EnchantedGuideLine: React.FC<EnchantedGuideLineProps> = ({
             <circle
               r="14"
               fill="none"
-              stroke="#FFFDF7"
-              strokeWidth="3"
+              stroke="#FFF7CC"
+              strokeWidth="2.8"
               strokeDasharray="5 5"
-              opacity="0.92"
+              opacity="0.82"
             />
           </g>
         )}
 
-        {/* Tickle mode pulsing sparkle rings across Pip's funny spots */}
+        {/* Tickle mode pulsing gold sparkle rings across Pip's funny spots */}
         {geom.spots &&
           geom.spots.map((pt, idx) => (
             <g key={idx} transform={`translate(${pt.x}, ${pt.y})`}>
               <circle
                 r="17"
-                fill="rgba(255, 232, 138, 0.28)"
-                stroke="#FFFDF7"
-                strokeWidth="2.8"
+                fill="rgba(255, 212, 74, 0.24)"
+                stroke="#FFF7CC"
+                strokeWidth="2.6"
                 className="animate-spot-twinkle"
                 style={{ animationDelay: `${idx * 0.25}s` }}
               />
             </g>
           ))}
 
-        {/* Drifting enchanted star + soft halo following the curved path */}
+        {/* Drifting gold star following the curved path */}
         <g ref={starRef}>
-          <circle r="15" fill={geom.accentColor} opacity="0.34" />
-          <circle r="9" fill="#FFFDF7" opacity="0.55" />
+          <circle r="14" fill={geom.accentColor} opacity="0.3" />
+          <circle r="8" fill="#FFF7CC" opacity="0.52" />
           <path
-            d="M0 -11 L3 -3 L11 0 L3 3 L0 11 L-3 3 L-11 0 L-3 -3 Z"
-            fill="#FFF7C2"
-            stroke="#2D231E"
-            strokeWidth="1.6"
+            d="M0 -10 L2.8 -2.8 L10 0 L2.8 2.8 L0 10 L-2.8 2.8 L-10 0 L-2.8 -2.8 Z"
+            fill="#FFE680"
+            stroke="#8A5A12"
+            strokeWidth="1.3"
           />
         </g>
       </svg>

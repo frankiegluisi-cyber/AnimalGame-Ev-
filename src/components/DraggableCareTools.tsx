@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   getFoodsForPet,
   getToysForPet,
@@ -19,6 +19,14 @@ import {
   type CleanupToyItem,
   type CleanupToyKind,
 } from '../game/cleanupGame';
+import {
+  computeToyTossArcPoint,
+  createActionDedupGuard,
+  isFlickTowardTarget,
+  isQuickTapGesture,
+  type Point2D,
+} from '../game/update1Helpers';
+import type { GuideSegment } from './EnchantedGuideLine';
 
 // === TYPES ===
 export type PlaySubMode = 'shapes' | 'toys' | 'cleanup' | 'dressup' | 'dance';
@@ -88,7 +96,12 @@ interface DraggableCareToolsProps {
     y: number
   ) => void;
   onToyHoverChange: (hovering: boolean) => void;
-  onToyDrop: (toy: SillyToyItem, x: number, y: number) => void;
+  onToyDrop: (
+    toy: SillyToyItem,
+    x: number,
+    y: number,
+    launchOrigin?: Point2D
+  ) => void;
   onCleanupToyDropped?: (
     toyLabel: string,
     completedAll: boolean,
@@ -103,6 +116,9 @@ interface DraggableCareToolsProps {
   onPlayTabChange?: (tab: PlaySubMode) => void;
   onUserInteract?: () => void;
   onDraggingChange?: (isDragging: boolean) => void;
+  goldHintSegment?: GuideSegment | null;
+  cravedSnackId?: string | null;
+  nextBathSmudgeSvg?: { x: number; y: number } | null;
 }
 
 // === HIT-TEST HELPERS ===
@@ -654,6 +670,9 @@ export const DraggableCareTools: React.FC<DraggableCareToolsProps> = ({
   onPlayTabChange,
   onUserInteract,
   onDraggingChange,
+  goldHintSegment = null,
+  cravedSnackId = null,
+  nextBathSmudgeSvg = null,
 }) => {
   const petFoods = getFoodsForPet(activePetId);
   const petToys = getToysForPet(activePetId);
@@ -678,6 +697,15 @@ export const DraggableCareTools: React.FC<DraggableCareToolsProps> = ({
     y: number;
     snapped?: boolean;
   } | null>(null);
+  const [autoFlight, setAutoFlight] = useState<{
+    kind: 'food' | 'sponge' | 'duck' | 'wand' | 'shape' | 'cleanup' | 'dressup';
+    id: string;
+    x: number;
+    y: number;
+    rotationDeg: number;
+    scale: number;
+    cleanupKind?: CleanupToyKind;
+  } | null>(null);
   const [wiggleId, setWiggleId] = useState<string | null>(null);
   const [sparklePopId, setSparklePopId] = useState<string | null>(null);
 
@@ -697,6 +725,86 @@ export const DraggableCareTools: React.FC<DraggableCareToolsProps> = ({
 
   const lastScrubAtRef = useRef(0);
   const lastWandTrailAtRef = useRef(0);
+  const spongeScrubbedRef = useRef(false);
+  const wandTrailedRef = useRef(false);
+  const pointerDownMetaRef = useRef<{
+    x: number;
+    y: number;
+    time: number;
+    kind: string;
+    id: string;
+  } | null>(null);
+  const actionGuardRef = useRef(createActionDedupGuard(320));
+  const draggingRef = useRef<typeof dragging>(null);
+  const flightRafRef = useRef<number>(0);
+  const cleanupToysRef = useRef(cleanupToys);
+  cleanupToysRef.current = cleanupToys;
+  const matchedShapesRef = useRef(matchedShapes);
+  matchedShapesRef.current = matchedShapes;
+
+  useEffect(() => {
+    return () => {
+      if (flightRafRef.current) cancelAnimationFrame(flightRafRef.current);
+    };
+  }, []);
+
+  const launchAutoFlight = (opts: {
+    kind: 'food' | 'sponge' | 'duck' | 'wand' | 'shape' | 'cleanup' | 'dressup';
+    id: string;
+    start: Point2D;
+    end: Point2D;
+    durationMs?: number;
+    arcLiftPx?: number;
+    spinTurns?: number;
+    cleanupKind?: CleanupToyKind;
+    onMidway?: () => void;
+    onArrive: () => void;
+  }) => {
+    if (flightRafRef.current) {
+      cancelAnimationFrame(flightRafRef.current);
+      flightRafRef.current = 0;
+    }
+    const duration = opts.durationMs ?? 290;
+    const arcLift = opts.arcLiftPx ?? 88;
+    const spinTurns = opts.spinTurns ?? 0.25;
+    const startTime = performance.now();
+    let midwayFired = false;
+
+    const step = (now: number) => {
+      const t = Math.min(1, (now - startTime) / duration);
+      const sample = computeToyTossArcPoint(
+        opts.start,
+        opts.end,
+        t,
+        arcLift,
+        spinTurns
+      );
+      setAutoFlight({
+        kind: opts.kind,
+        id: opts.id,
+        x: sample.x,
+        y: sample.y,
+        rotationDeg: sample.rotationDeg,
+        scale: sample.scale,
+        cleanupKind: opts.cleanupKind,
+      });
+
+      if (!midwayFired && t >= 0.5) {
+        midwayFired = true;
+        opts.onMidway?.();
+      }
+
+      if (t < 1) {
+        flightRafRef.current = requestAnimationFrame(step);
+      } else {
+        flightRafRef.current = 0;
+        setAutoFlight(null);
+        opts.onArrive();
+      }
+    };
+
+    flightRafRef.current = requestAnimationFrame(step);
+  };
 
   const startDrag = (
     next: {
@@ -717,13 +825,42 @@ export const DraggableCareTools: React.FC<DraggableCareToolsProps> = ({
   ) => {
     onUserInteract?.();
     onDraggingChange?.(true);
+    pointerDownMetaRef.current = {
+      x: next.x,
+      y: next.y,
+      time: performance.now(),
+      kind: next.kind,
+      id: next.id,
+    };
+    draggingRef.current = next;
     setDragging(next);
   };
 
   const stopDrag = () => {
+    draggingRef.current = null;
     onDraggingChange?.(false);
     setToyBoxHovered(false);
     setDragging(null);
+  };
+
+  const getPointerTapState = (endX: number, endY: number) => {
+    const down = pointerDownMetaRef.current;
+    const now = performance.now();
+    if (!down) {
+      return {
+        isTap: false,
+        start: { x: endX, y: endY },
+        durationMs: 0,
+        now,
+      };
+    }
+    const durationMs = Math.max(1, now - down.time);
+    return {
+      isTap: isQuickTapGesture(down.x, down.y, endX, endY, durationMs),
+      start: { x: down.x, y: down.y },
+      durationMs,
+      now,
+    };
   };
 
   const triggerSparklePop = (id: string) => {
@@ -755,7 +892,7 @@ export const DraggableCareTools: React.FC<DraggableCareToolsProps> = ({
     }, 380);
   };
 
-  // === FEED DRAG HANDLERS ===
+  // === FEED DRAG + QUICK TAP HANDLERS ===
   const handleFoodPointerDown = (
     snack: SnackItem,
     e: React.PointerEvent<HTMLButtonElement>
@@ -767,7 +904,7 @@ export const DraggableCareTools: React.FC<DraggableCareToolsProps> = ({
   };
 
   const handleFoodPointerMove = (e: React.PointerEvent<HTMLButtonElement>) => {
-    if (!dragging || dragging.kind !== 'food') return;
+    if (!draggingRef.current || draggingRef.current.kind !== 'food') return;
     setDragging((prev) =>
       prev ? { ...prev, x: e.clientX, y: e.clientY } : null
     );
@@ -779,33 +916,58 @@ export const DraggableCareTools: React.FC<DraggableCareToolsProps> = ({
     snack: SnackItem,
     e: React.PointerEvent<HTMLButtonElement>
   ) => {
-    if (!dragging || dragging.kind !== 'food') return;
-    const droppedOnPip = isPointInsideRect(
-      e.clientX,
-      e.clientY,
-      getPipRect(),
-      32
-    );
+    if (!draggingRef.current || draggingRef.current.kind !== 'food') return;
+    const pipRect = getPipRect();
+    const droppedOnPip = isPointInsideRect(e.clientX, e.clientY, pipRect, 32);
+    const { isTap, start, now } = getPointerTapState(e.clientX, e.clientY);
     stopDrag();
     onFoodHoverChange(false);
 
     if (droppedOnPip) {
+      if (!actionGuardRef.current.tryAcquire(`food:${snack.id}`, now)) return;
       onFeedDrop(snack, e.clientX, e.clientY);
-    } else {
-      triggerWiggle(snack.id);
+      return;
     }
+
+    if (isTap) {
+      if (!actionGuardRef.current.tryAcquire(`food:${snack.id}`, now)) return;
+      const targetX = pipRect
+        ? pipRect.left + pipRect.width * 0.5
+        : window.innerWidth * 0.5;
+      const targetY = pipRect
+        ? pipRect.top + pipRect.height * 0.5
+        : window.innerHeight * 0.45;
+      onFoodHoverChange(true);
+      launchAutoFlight({
+        kind: 'food',
+        id: snack.id,
+        start,
+        end: { x: targetX, y: targetY },
+        durationMs: 280,
+        arcLiftPx: 92,
+        spinTurns: 0.18,
+        onArrive: () => {
+          onFoodHoverChange(false);
+          onFeedDrop(snack, targetX, targetY);
+        },
+      });
+      return;
+    }
+
+    triggerWiggle(snack.id);
   };
 
-  // === BATH SPONGE, BUBBLE WAND & DUCK HANDLERS ===
+  // === BATH SPONGE, BUBBLE WAND & DUCK HANDLERS (TAP + DRAG) ===
   const handleSpongeDown = (e: React.PointerEvent<HTMLButtonElement>) => {
     e.preventDefault();
     e.currentTarget.setPointerCapture?.(e.pointerId);
     soundFx.playPop(1.05);
+    spongeScrubbedRef.current = false;
     startDrag({ kind: 'sponge', id: 'sponge', x: e.clientX, y: e.clientY });
   };
 
   const handleSpongeMove = (e: React.PointerEvent<HTMLButtonElement>) => {
-    if (!dragging || dragging.kind !== 'sponge') return;
+    if (!draggingRef.current || draggingRef.current.kind !== 'sponge') return;
     setDragging((prev) =>
       prev ? { ...prev, x: e.clientX, y: e.clientY } : null
     );
@@ -815,6 +977,7 @@ export const DraggableCareTools: React.FC<DraggableCareToolsProps> = ({
       const now = performance.now();
       if (now - lastScrubAtRef.current >= 75) {
         lastScrubAtRef.current = now;
+        spongeScrubbedRef.current = true;
         const normX = Math.max(0.15, Math.min(0.85, (e.clientX - rect.left) / rect.width));
         const normY = Math.max(0.18, Math.min(0.85, (e.clientY - rect.top) / rect.height));
         onSpongeScrub(normX * 400, normY * 410, e.clientX, e.clientY);
@@ -823,15 +986,43 @@ export const DraggableCareTools: React.FC<DraggableCareToolsProps> = ({
   };
 
   const handleSpongeUp = (e: React.PointerEvent<HTMLButtonElement>) => {
-    if (!dragging || dragging.kind !== 'sponge') return;
-    // Also register one scrub if dropped straight onto Pip
+    if (!draggingRef.current || draggingRef.current.kind !== 'sponge') return;
     const rect = getPipRect();
-    if (rect && isPointInsideRect(e.clientX, e.clientY, rect, 18)) {
+    const { isTap, start, now } = getPointerTapState(e.clientX, e.clientY);
+    const alreadyScrubbed = spongeScrubbedRef.current;
+    stopDrag();
+
+    if (isTap && !alreadyScrubbed) {
+      if (!actionGuardRef.current.tryAcquire('bath:sponge', now)) return;
+      const svgX = nextBathSmudgeSvg ? nextBathSmudgeSvg.x : 200;
+      const svgY = nextBathSmudgeSvg ? nextBathSmudgeSvg.y : 245;
+      const targetX = rect
+        ? rect.left + (svgX / 400) * rect.width
+        : window.innerWidth * 0.5;
+      const targetY = rect
+        ? rect.top + (svgY / 410) * rect.height
+        : window.innerHeight * 0.48;
+      launchAutoFlight({
+        kind: 'sponge',
+        id: 'sponge',
+        start,
+        end: { x: targetX, y: targetY },
+        durationMs: 290,
+        arcLiftPx: 75,
+        spinTurns: 0.12,
+        onArrive: () => {
+          onSpongeScrub(svgX, svgY, targetX, targetY);
+        },
+      });
+      return;
+    }
+
+    if (!alreadyScrubbed && rect && isPointInsideRect(e.clientX, e.clientY, rect, 18)) {
+      if (!actionGuardRef.current.tryAcquire('bath:sponge', now)) return;
       const normX = Math.max(0.2, Math.min(0.8, (e.clientX - rect.left) / rect.width));
       const normY = Math.max(0.22, Math.min(0.8, (e.clientY - rect.top) / rect.height));
       onSpongeScrub(normX * 400, normY * 410, e.clientX, e.clientY);
     }
-    stopDrag();
   };
 
   const handleWandDown = (e: React.PointerEvent<HTMLButtonElement>) => {
@@ -839,26 +1030,63 @@ export const DraggableCareTools: React.FC<DraggableCareToolsProps> = ({
     e.currentTarget.setPointerCapture?.(e.pointerId);
     soundFx.playWandShimmer();
     lastWandTrailAtRef.current = performance.now();
+    wandTrailedRef.current = false;
     startDrag({ kind: 'wand', id: 'wand', x: e.clientX, y: e.clientY });
-    onWandBubbleTrail(e.clientX, Math.max(120, e.clientY - 60));
   };
 
   const handleWandMove = (e: React.PointerEvent<HTMLButtonElement>) => {
-    if (!dragging || dragging.kind !== 'wand') return;
+    if (!draggingRef.current || draggingRef.current.kind !== 'wand') return;
     setDragging((prev) =>
       prev ? { ...prev, x: e.clientX, y: e.clientY } : null
     );
+    const down = pointerDownMetaRef.current;
+    const movedEnough =
+      !down || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 16;
     const now = performance.now();
-    if (now - lastWandTrailAtRef.current >= 140) {
+    if (movedEnough && now - lastWandTrailAtRef.current >= 140) {
       lastWandTrailAtRef.current = now;
+      wandTrailedRef.current = true;
       onWandBubbleTrail(e.clientX, e.clientY);
     }
   };
 
   const handleWandUp = (e: React.PointerEvent<HTMLButtonElement>) => {
-    if (!dragging || dragging.kind !== 'wand') return;
-    onWandBubbleTrail(e.clientX, Math.max(110, e.clientY - 40));
+    if (!draggingRef.current || draggingRef.current.kind !== 'wand') return;
+    const { isTap, start, now } = getPointerTapState(e.clientX, e.clientY);
+    const alreadyTrailed = wandTrailedRef.current;
     stopDrag();
+
+    if (isTap && !alreadyTrailed) {
+      if (!actionGuardRef.current.tryAcquire('bath:wand', now)) return;
+      const rect = getPipRect();
+      const targetX = rect
+        ? rect.left + rect.width * 0.56
+        : window.innerWidth * 0.54;
+      const targetY = rect
+        ? Math.max(120, rect.top + rect.height * 0.25)
+        : window.innerHeight * 0.34;
+      launchAutoFlight({
+        kind: 'wand',
+        id: 'wand',
+        start,
+        end: { x: targetX, y: targetY },
+        durationMs: 300,
+        arcLiftPx: 85,
+        spinTurns: 0.2,
+        onMidway: () => {
+          onWandBubbleTrail((start.x + targetX) / 2, Math.max(120, targetY + 24));
+        },
+        onArrive: () => {
+          onWandBubbleTrail(targetX, targetY);
+        },
+      });
+      return;
+    }
+
+    if (!alreadyTrailed) {
+      if (!actionGuardRef.current.tryAcquire('bath:wand', now)) return;
+      onWandBubbleTrail(e.clientX, Math.max(110, e.clientY - 40));
+    }
   };
 
   const handleDuckDown = (e: React.PointerEvent<HTMLButtonElement>) => {
@@ -869,28 +1097,68 @@ export const DraggableCareTools: React.FC<DraggableCareToolsProps> = ({
   };
 
   const handleDuckMove = (e: React.PointerEvent<HTMLButtonElement>) => {
-    if (!dragging || dragging.kind !== 'duck') return;
+    if (!draggingRef.current || draggingRef.current.kind !== 'duck') return;
     setDragging((prev) =>
       prev ? { ...prev, x: e.clientX, y: e.clientY } : null
     );
   };
 
   const handleDuckUp = (e: React.PointerEvent<HTMLButtonElement>) => {
-    if (!dragging || dragging.kind !== 'duck') return;
-    const onPip = isPointInsideRect(e.clientX, e.clientY, getPipRect(), 48);
-    const startX = dragging.x;
-    const startY = dragging.y;
+    if (!draggingRef.current || draggingRef.current.kind !== 'duck') return;
+    const pipRect = getPipRect();
+    const onPip = isPointInsideRect(e.clientX, e.clientY, pipRect, 48);
+    const { isTap, start, now } = getPointerTapState(e.clientX, e.clientY);
     stopDrag();
-    // Squeaking/bouncing rubber duck rewards both dragging onto Pip or quick playful tap!
-    if (onPip || Math.hypot(e.clientX - startX, e.clientY - startY) < 16) {
+
+    if (onPip) {
+      if (!actionGuardRef.current.tryAcquire('bath:duck', now)) return;
       onDuckSplash(e.clientX, e.clientY);
-    } else {
-      triggerWiggle('duck');
+      return;
     }
+
+    if (isTap) {
+      if (!actionGuardRef.current.tryAcquire('bath:duck', now)) return;
+      const targetX = pipRect
+        ? pipRect.left + pipRect.width * 0.62
+        : window.innerWidth * 0.56;
+      const targetY = pipRect
+        ? pipRect.top + pipRect.height * 0.6
+        : window.innerHeight * 0.5;
+      launchAutoFlight({
+        kind: 'duck',
+        id: 'duck',
+        start,
+        end: { x: targetX, y: targetY },
+        durationMs: 260,
+        arcLiftPx: 88,
+        spinTurns: 0.15,
+        onArrive: () => {
+          onDuckSplash(targetX, targetY);
+        },
+      });
+      return;
+    }
+
+    triggerWiggle('duck');
   };
 
-  // === PLAY MODE: SHAPE MATCH HANDLERS ===
+  // === PLAY MODE: SHAPE MATCH HANDLERS (TAP + DRAG) ===
   const currentShapes = SHAPE_SETS[shapeSetIdx % SHAPE_SETS.length];
+
+  const completeShapeMatch = (shape: ShapeItem, fxX: number, fxY: number) => {
+    if (matchedShapesRef.current.includes(shape.id)) return;
+    const nextMatched = [...matchedShapesRef.current, shape.id];
+    const allDone = nextMatched.length >= currentShapes.length;
+    setMatchedShapes(nextMatched);
+    onShapeMatch(shape.label, allDone, fxX, fxY);
+
+    if (allDone) {
+      window.setTimeout(() => {
+        setMatchedShapes([]);
+        setShapeSetIdx((idx) => (idx + 1) % SHAPE_SETS.length);
+      }, 950);
+    }
+  };
 
   const handleShapeDown = (
     shape: ShapeItem,
@@ -904,7 +1172,7 @@ export const DraggableCareTools: React.FC<DraggableCareToolsProps> = ({
   };
 
   const handleShapeMove = (e: React.PointerEvent<HTMLButtonElement>) => {
-    if (!dragging || dragging.kind !== 'shape') return;
+    if (!draggingRef.current || draggingRef.current.kind !== 'shape') return;
     setDragging((prev) =>
       prev ? { ...prev, x: e.clientX, y: e.clientY } : null
     );
@@ -914,7 +1182,8 @@ export const DraggableCareTools: React.FC<DraggableCareToolsProps> = ({
     shape: ShapeItem,
     e: React.PointerEvent<HTMLButtonElement>
   ) => {
-    if (!dragging || dragging.kind !== 'shape') return;
+    if (!draggingRef.current || draggingRef.current.kind !== 'shape') return;
+    const { isTap, start, now } = getPointerTapState(e.clientX, e.clientY);
     stopDrag();
 
     const targetEl = document.querySelector(
@@ -923,23 +1192,34 @@ export const DraggableCareTools: React.FC<DraggableCareToolsProps> = ({
     const targetRect = targetEl ? targetEl.getBoundingClientRect() : null;
 
     if (isPointInsideRect(e.clientX, e.clientY, targetRect, 34)) {
-      const nextMatched = [...matchedShapes, shape.id];
-      const allDone = nextMatched.length >= currentShapes.length;
-      setMatchedShapes(nextMatched);
-      onShapeMatch(shape.label, allDone, e.clientX, e.clientY);
-
-      if (allDone) {
-        window.setTimeout(() => {
-          setMatchedShapes([]);
-          setShapeSetIdx((idx) => (idx + 1) % SHAPE_SETS.length);
-        }, 950);
-      }
-    } else {
-      triggerWiggle(`shape-${shape.id}`);
+      if (!actionGuardRef.current.tryAcquire(`shape:${shape.id}`, now)) return;
+      completeShapeMatch(shape, e.clientX, e.clientY);
+      return;
     }
+
+    if (isTap && targetRect) {
+      if (!actionGuardRef.current.tryAcquire(`shape:${shape.id}`, now)) return;
+      const targetX = targetRect.left + targetRect.width / 2;
+      const targetY = targetRect.top + targetRect.height / 2;
+      launchAutoFlight({
+        kind: 'shape',
+        id: shape.id,
+        start,
+        end: { x: targetX, y: targetY },
+        durationMs: 280,
+        arcLiftPx: 80,
+        spinTurns: 0.4,
+        onArrive: () => {
+          completeShapeMatch(shape, targetX, targetY);
+        },
+      });
+      return;
+    }
+
+    triggerWiggle(`shape-${shape.id}`);
   };
 
-  // === PLAY MODE: SILLY TOY HANDLERS ===
+  // === PLAY MODE: SILLY TOY HANDLERS (TAP, FLICK TOSS & DRAG) ===
   const handleToyDown = (
     toy: SillyToyItem,
     e: React.PointerEvent<HTMLButtonElement>
@@ -952,7 +1232,7 @@ export const DraggableCareTools: React.FC<DraggableCareToolsProps> = ({
   };
 
   const handleToyMove = (e: React.PointerEvent<HTMLButtonElement>) => {
-    if (!dragging || dragging.kind !== 'toy') return;
+    if (!draggingRef.current || draggingRef.current.kind !== 'toy') return;
     setDragging((prev) =>
       prev ? { ...prev, x: e.clientX, y: e.clientY } : null
     );
@@ -971,31 +1251,75 @@ export const DraggableCareTools: React.FC<DraggableCareToolsProps> = ({
     toy: SillyToyItem,
     e: React.PointerEvent<HTMLButtonElement>
   ) => {
-    if (!dragging || dragging.kind !== 'toy') return;
+    if (!draggingRef.current || draggingRef.current.kind !== 'toy') return;
+    const pipRect = getPipRect();
     const hoopEl = document.querySelector('[data-testid="play-toy-hoop"]');
     const hit =
-      isPointInsideRect(e.clientX, e.clientY, getPipRect(), 34) ||
+      isPointInsideRect(e.clientX, e.clientY, pipRect, 34) ||
       isPointInsideRect(
         e.clientX,
         e.clientY,
         hoopEl ? hoopEl.getBoundingClientRect() : null,
         34
       );
+    const { isTap, start, durationMs, now } = getPointerTapState(
+      e.clientX,
+      e.clientY
+    );
+    const pipCenter = pipRect
+      ? {
+          x: pipRect.left + pipRect.width * 0.5,
+          y: pipRect.top + pipRect.height * 0.48,
+        }
+      : { x: window.innerWidth * 0.5, y: window.innerHeight * 0.45 };
+    const isFlick = isFlickTowardTarget(
+      start,
+      { x: e.clientX, y: e.clientY },
+      durationMs,
+      pipCenter
+    );
     stopDrag();
     onToyHoverChange(false);
 
-    if (hit) {
+    if (hit || isTap || isFlick) {
+      if (!actionGuardRef.current.tryAcquire(`toy:${toy.id}`, now)) return;
       triggerSparklePop(`toy-${toy.id}`);
-      onToyDrop(toy, e.clientX, e.clientY);
+      const launchOrigin: Point2D | undefined =
+        isTap || isFlick
+          ? { x: isTap ? start.x : e.clientX, y: isTap ? start.y : e.clientY }
+          : undefined;
+      onToyDrop(
+        toy,
+        hit ? e.clientX : pipCenter.x,
+        hit ? e.clientY : pipCenter.y,
+        launchOrigin
+      );
     } else {
       triggerWiggle(`toy-${toy.id}`);
     }
   };
 
-  // === PLAY MODE: CLEAN-UP THE TOYS HANDLERS (72px MAGNETIC SNAP TO TOY BOX) ===
+  // === PLAY MODE: CLEAN-UP THE TOYS HANDLERS (QUICK TAP + 72px MAGNETIC SNAP) ===
   const getToyBoxRect = () => {
     const el = document.querySelector('[data-testid="cleanup-toy-box"]');
     return el ? el.getBoundingClientRect() : null;
+  };
+
+  const commitCleanupToyDrop = (
+    toy: CleanupToyItem,
+    cx: number,
+    cy: number
+  ) => {
+    const current = cleanupToysRef.current;
+    const targetToy = current.find((t) => t.id === toy.id);
+    if (!targetToy || targetToy.cleaned) return;
+    const res = markCleanupToyCleaned(current, toy.id);
+    setCleanupToys(res.nextToys);
+    setToyBoxLidBounceToken((t) => t + 1);
+    if (res.completed) {
+      setCleanupConfettiToken((t) => t + 1);
+    }
+    onCleanupToyDropped?.(toy.label, res.completed, res.coinReward, cx, cy);
   };
 
   const handleCleanupDown = (
@@ -1016,7 +1340,7 @@ export const DraggableCareTools: React.FC<DraggableCareToolsProps> = ({
   };
 
   const handleCleanupMove = (e: React.PointerEvent<HTMLButtonElement>) => {
-    if (!dragging || dragging.kind !== 'cleanup') return;
+    if (!draggingRef.current || draggingRef.current.kind !== 'cleanup') return;
     const boxRect = getToyBoxRect();
     const magnetic = getMagneticToyPosition(
       { x: e.clientX, y: e.clientY },
@@ -1035,31 +1359,47 @@ export const DraggableCareTools: React.FC<DraggableCareToolsProps> = ({
     toy: CleanupToyItem,
     e: React.PointerEvent<HTMLButtonElement>
   ) => {
-    if (!dragging || dragging.kind !== 'cleanup') return;
+    if (!draggingRef.current || draggingRef.current.kind !== 'cleanup') return;
     const boxRect = getToyBoxRect();
     const snapped = isWithinToyBoxSnap(
       { x: e.clientX, y: e.clientY },
       boxRect,
       CLEANUP_SNAP_RADIUS_PX
     );
+    const { isTap, start, now } = getPointerTapState(e.clientX, e.clientY);
     stopDrag();
 
+    const cx = boxRect ? boxRect.left + boxRect.width / 2 : e.clientX;
+    const cy = boxRect ? boxRect.top + boxRect.height * 0.3 : e.clientY;
+
     if (snapped) {
-      const res = markCleanupToyCleaned(cleanupToys, toy.id);
-      setCleanupToys(res.nextToys);
-      setToyBoxLidBounceToken((t) => t + 1);
-      if (res.completed) {
-        setCleanupConfettiToken((t) => t + 1);
-      }
-      const cx = boxRect ? boxRect.left + boxRect.width / 2 : e.clientX;
-      const cy = boxRect ? boxRect.top + boxRect.height * 0.3 : e.clientY;
-      onCleanupToyDropped?.(toy.label, res.completed, res.coinReward, cx, cy);
-    } else {
-      triggerWiggle(`cleanup-${toy.id}`);
+      if (!actionGuardRef.current.tryAcquire(`cleanup:${toy.id}`, now)) return;
+      commitCleanupToyDrop(toy, cx, cy);
+      return;
     }
+
+    if (isTap && boxRect) {
+      if (!actionGuardRef.current.tryAcquire(`cleanup:${toy.id}`, now)) return;
+      launchAutoFlight({
+        kind: 'cleanup',
+        id: toy.id,
+        cleanupKind: toy.kind,
+        start,
+        end: { x: cx, y: cy },
+        durationMs: 300,
+        arcLiftPx: 96,
+        spinTurns: 0.45,
+        onArrive: () => {
+          commitCleanupToyDrop(toy, cx, cy);
+        },
+      });
+      return;
+    }
+
+    triggerWiggle(`cleanup-${toy.id}`);
   };
 
-  // === PLAY MODE: HAT, WINGS & WAND DRESS-UP HANDLERS ===
+  // === PLAY MODE: HAT, WINGS & WAND DRESS-UP HANDLERS (TAP + DRAG) ===
   const handleDressUpDown = (
     item: DressUpDragItem,
     e: React.PointerEvent<HTMLButtonElement>
@@ -1071,7 +1411,7 @@ export const DraggableCareTools: React.FC<DraggableCareToolsProps> = ({
   };
 
   const handleDressUpMove = (e: React.PointerEvent<HTMLButtonElement>) => {
-    if (!dragging || dragging.kind !== 'dressup') return;
+    if (!draggingRef.current || draggingRef.current.kind !== 'dressup') return;
     setDragging((prev) =>
       prev ? { ...prev, x: e.clientX, y: e.clientY } : null
     );
@@ -1084,16 +1424,46 @@ export const DraggableCareTools: React.FC<DraggableCareToolsProps> = ({
     item: DressUpDragItem,
     e: React.PointerEvent<HTMLButtonElement>
   ) => {
-    if (!dragging || dragging.kind !== 'dressup') return;
-    const hit = isPointInsideRect(e.clientX, e.clientY, getPipRect(), 36);
+    if (!draggingRef.current || draggingRef.current.kind !== 'dressup') return;
+    const pipRect = getPipRect();
+    const hit = isPointInsideRect(e.clientX, e.clientY, pipRect, 36);
+    const { isTap, start, now } = getPointerTapState(e.clientX, e.clientY);
     stopDrag();
     onAccessoryHoverChange(false);
 
     if (hit) {
+      if (!actionGuardRef.current.tryAcquire(`dressup:${item.id}`, now)) return;
       onAccessoryDrop(item, e.clientX, e.clientY);
-    } else {
-      triggerWiggle(`dressup-${item.id}`);
+      return;
     }
+
+    if (isTap) {
+      if (!actionGuardRef.current.tryAcquire(`dressup:${item.id}`, now)) return;
+      const targetX = pipRect
+        ? pipRect.left + pipRect.width * 0.5
+        : window.innerWidth * 0.5;
+      const targetY = pipRect
+        ? pipRect.top +
+          pipRect.height * (item.slot === 'head' || item.slot === 'eyes' ? 0.28 : 0.54)
+        : window.innerHeight * 0.38;
+      onAccessoryHoverChange(true);
+      launchAutoFlight({
+        kind: 'dressup',
+        id: item.id,
+        start,
+        end: { x: targetX, y: targetY },
+        durationMs: 280,
+        arcLiftPx: 92,
+        spinTurns: 0.22,
+        onArrive: () => {
+          onAccessoryHoverChange(false);
+          onAccessoryDrop(item, targetX, targetY);
+        },
+      });
+      return;
+    }
+
+    triggerWiggle(`dressup-${item.id}`);
   };
 
   // Nothing to show in tray for Tickle mode (pure direct tapping on Pip!)
@@ -1138,7 +1508,7 @@ export const DraggableCareTools: React.FC<DraggableCareToolsProps> = ({
       {activeMode === 'play' && playTab === 'toys' && (
         <div
           data-testid="play-toy-hoop"
-          className="fixed right-3 sm:right-10 top-[34%] -translate-y-1/2 z-20 pointer-events-none flex flex-col items-center animate-float-gentle"
+          className="fixed left-3 sm:left-10 top-[24%] -translate-y-1/2 z-20 pointer-events-none flex flex-col items-center animate-float-gentle"
         >
           <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-full border-[5px] border-dashed border-[#F5B83D] bg-[#FFF4C2]/45 shadow-md flex items-center justify-center">
             <span className="font-display text-xs sm:text-sm font-bold text-[#2D231E]">
@@ -1186,12 +1556,14 @@ export const DraggableCareTools: React.FC<DraggableCareToolsProps> = ({
             );
           })}
 
-          {/* Cute Open Toy Box Target (72px magnetic snap radius) */}
+          {/* Cute Open Toy Box Target (72px magnetic snap radius + tap-to-box + subtle gold hint outline) */}
           <div
             data-testid="cleanup-toy-box"
             data-hovered={toyBoxHovered ? 'true' : 'false'}
-            className={`pointer-events-none fixed right-[4%] sm:right-[9%] top-[48%] -translate-y-1/2 flex flex-col items-center transition-transform duration-200 ${
+            className={`pointer-events-none fixed right-[4%] sm:right-[9%] top-[48%] -translate-y-1/2 flex flex-col items-center rounded-3xl p-1 transition-transform duration-200 ${
               toyBoxHovered ? 'scale-110' : 'scale-100'
+            } ${
+              goldHintSegment === 'play_cleanup' ? 'animate-gold-hint-outline' : ''
             }`}
           >
             {cleanupConfettiToken > 0 &&
@@ -1308,8 +1680,10 @@ export const DraggableCareTools: React.FC<DraggableCareToolsProps> = ({
           <div
             data-testid="feed-tray"
             role="region"
-            aria-label="Drag food to Pip"
-            className="flex flex-wrap items-center justify-center max-w-[96vw] gap-1.5 sm:gap-2.5 px-2.5 sm:px-3.5 py-2 rounded-3xl bg-[#FFFDF7]/95 border-[2.5px] border-[#2D231E] shadow-[0_5px_0_rgba(45,35,30,0.22)] animate-pop-in"
+            aria-label="Tap or drag food to pet"
+            className={`flex flex-wrap items-center justify-center max-w-[96vw] gap-1.5 sm:gap-2.5 px-2.5 sm:px-3.5 py-2 rounded-3xl bg-[#FFFDF7]/95 border-[2.5px] border-[#2D231E] shadow-[0_5px_0_rgba(45,35,30,0.22)] animate-pop-in ${
+              goldHintSegment === 'feed' ? 'animate-gold-hint-outline' : ''
+            }`}
           >
             {petFoods.map((snack) => {
               const shortLabel =
@@ -1342,12 +1716,14 @@ export const DraggableCareTools: React.FC<DraggableCareToolsProps> = ({
                                           : snack.name;
               const isDragged =
                 dragging?.kind === 'food' && dragging.id === snack.id;
+              const isCraved = cravedSnackId === snack.id;
               return (
                 <button
                   key={snack.id}
                   type="button"
                   data-testid={`food-item-${snack.id}`}
-                  aria-label={`Drag ${shortLabel} to pet`}
+                  data-craved={isCraved ? 'true' : 'false'}
+                  aria-label={`Tap or drag ${shortLabel} to pet`}
                   onPointerDown={(e) => handleFoodPointerDown(snack, e)}
                   onPointerMove={handleFoodPointerMove}
                   onPointerUp={(e) => handleFoodPointerUp(snack, e)}
@@ -1358,19 +1734,21 @@ export const DraggableCareTools: React.FC<DraggableCareToolsProps> = ({
                   className={`relative touch-none select-none flex flex-col items-center justify-center px-2 sm:px-3.5 py-1.5 rounded-2xl border-2 border-[#2D231E] shadow-[0_3px_0_#2D231E] cursor-grab active:cursor-grabbing transition-opacity ${
                     snack.id === 'rainbow_ice_cream'
                       ? 'bg-[#FFF0F6] hover:bg-[#FFE3EE]'
-                      : hasSparkleTreats
-                        ? 'bg-[#FFF8DF] hover:bg-[#FFEFBD] ring-2 ring-[#FFD44A]/55'
-                        : 'bg-[#FAF2E3] hover:bg-[#F5E4C8]'
+                      : isCraved
+                        ? 'bg-[#FFF6D1] hover:bg-[#FFECAA] ring-4 ring-[#FFD44A]/80 animate-gold-hint-outline'
+                        : hasSparkleTreats
+                          ? 'bg-[#FFF8DF] hover:bg-[#FFEFBD] ring-2 ring-[#FFD44A]/55'
+                          : 'bg-[#FAF2E3] hover:bg-[#F5E4C8]'
                   } ${isDragged ? 'opacity-30' : 'opacity-100'} ${
                     wiggleId === snack.id ? 'animate-snap-wiggle' : ''
                   }`}
                 >
-                  {hasSparkleTreats && (
+                  {(hasSparkleTreats || isCraved) && (
                     <span
                       aria-hidden="true"
-                      className="pointer-events-none absolute -top-1.5 -right-1 text-[11px] font-black text-[#F5B83D]"
+                      className="pointer-events-none absolute -top-1.5 -right-1 text-[12px] font-black text-[#E89B1C]"
                     >
-                      ✦
+                      {isCraved ? '★' : '✦'}
                     </span>
                   )}
                   <FoodArtwork id={snack.id} />
@@ -1391,18 +1769,18 @@ export const DraggableCareTools: React.FC<DraggableCareToolsProps> = ({
             aria-label="Bath tools"
             className="flex flex-wrap items-center justify-center max-w-[96vw] gap-2 sm:gap-3 px-2.5 sm:px-3.5 py-2 rounded-3xl bg-[#FFFDF7]/95 border-[2.5px] border-[#2D231E] shadow-[0_5px_0_rgba(45,35,30,0.22)] animate-pop-in"
           >
-            {/* 1. Draggable Soap Sponge */}
+            {/* 1. Tap or Draggable Soap Sponge */}
             <button
               type="button"
               data-testid="bath-sponge"
-              aria-label="Drag Soap Sponge across Pip to scrub"
+              aria-label="Tap or drag Soap Sponge across pet to scrub"
               onPointerDown={handleSpongeDown}
               onPointerMove={handleSpongeMove}
               onPointerUp={handleSpongeUp}
               onPointerCancel={stopDrag}
               className={`touch-none select-none flex items-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-1.5 sm:py-2 rounded-2xl bg-[#FFF4C2] border-[2.5px] border-[#2D231E] shadow-[0_3px_0_#2D231E] cursor-grab active:cursor-grabbing transition-opacity ${
                 dragging?.kind === 'sponge' ? 'opacity-35' : 'opacity-100'
-              }`}
+              } ${goldHintSegment === 'bath_scrub' ? 'animate-gold-hint-outline' : ''}`}
             >
               <svg viewBox="0 0 56 44" className="w-10 h-8 sm:w-11 sm:h-9 shrink-0" aria-hidden="true">
                 <rect x="4" y="8" width="48" height="28" rx="10" fill="#FFE066" stroke="#2D231E" strokeWidth="3.2" />
@@ -1439,7 +1817,7 @@ export const DraggableCareTools: React.FC<DraggableCareToolsProps> = ({
                 waterOn
                   ? 'bg-[#2BA89E] text-[#FFFDF7]'
                   : 'bg-[#4CC2E0] text-[#2D231E] hover:bg-[#38B6D8]'
-              }`}
+              } ${goldHintSegment === 'bath_rinse' ? 'animate-gold-hint-outline' : ''}`}
             >
               <svg viewBox="0 0 36 36" className="w-6 h-6 sm:w-7 sm:h-7 shrink-0" aria-hidden="true">
                 <path
@@ -1613,7 +1991,15 @@ export const DraggableCareTools: React.FC<DraggableCareToolsProps> = ({
             </div>
 
             {/* Active Play Sub-Game Tray */}
-            <div className="flex flex-wrap items-center justify-center max-w-[96vw] gap-2 sm:gap-3 px-3 py-2 rounded-3xl bg-[#FFFDF7]/95 border-[2.5px] border-[#2D231E] shadow-[0_5px_0_rgba(45,35,30,0.22)]">
+            <div
+              className={`flex flex-wrap items-center justify-center max-w-[96vw] gap-2 sm:gap-3 px-3 py-2 rounded-3xl bg-[#FFFDF7]/95 border-[2.5px] border-[#2D231E] shadow-[0_5px_0_rgba(45,35,30,0.22)] ${
+                goldHintSegment === 'play_toys' ||
+                goldHintSegment === 'play_shapes' ||
+                goldHintSegment === 'play_dressup'
+                  ? 'animate-gold-hint-outline'
+                  : ''
+              }`}
+            >
               {playTab === 'shapes' &&
                 currentShapes.map((shape) => {
                   const isMatched = matchedShapes.includes(shape.id);
@@ -1939,6 +2325,67 @@ export const DraggableCareTools: React.FC<DraggableCareToolsProps> = ({
           })()}
           {dragging.kind === 'dressup' && (
             <DressUpSvg id={dragging.id as DressUpDragItem['id']} />
+          )}
+        </div>
+      )}
+
+      {/* SMOOTH 60FPS AUTO-FLIGHT OVERLAY FOR QUICK-TAPPED CARE ITEMS */}
+      {autoFlight && (
+        <div
+          aria-hidden="true"
+          data-testid="quick-tap-auto-flight"
+          data-flight-kind={autoFlight.kind}
+          className="fixed z-50 pointer-events-none"
+          style={{
+            left: autoFlight.x,
+            top: autoFlight.y,
+            transform: `translate(-50%, -50%) scale(${autoFlight.scale.toFixed(3)}) rotate(${autoFlight.rotationDeg.toFixed(1)}deg)`,
+          }}
+        >
+          {autoFlight.kind === 'food' && <FoodArtwork id={autoFlight.id} />}
+          {autoFlight.kind === 'sponge' && (
+            <svg viewBox="0 0 56 44" className="w-16 h-14 drop-shadow-md">
+              <rect x="4" y="8" width="48" height="28" rx="10" fill="#FFE066" stroke="#2D231E" strokeWidth="3.2" />
+              <circle cx="16" cy="18" r="3" fill="#E8A525" />
+              <circle cx="29" cy="26" r="3.5" fill="#E8A525" />
+              <circle cx="40" cy="18" r="2.8" fill="#E8A525" />
+              <circle cx="44" cy="9" r="6" fill="#FFFFFF" stroke="#7AD7F0" strokeWidth="2.2" />
+              <circle cx="13" cy="8" r="5" fill="#FFFFFF" stroke="#7AD7F0" strokeWidth="2.2" />
+            </svg>
+          )}
+          {autoFlight.kind === 'wand' && (
+            <svg viewBox="0 0 56 52" className="w-16 h-15 drop-shadow-md">
+              <path d="M10 44 L27 25" stroke="#9D7DE0" strokeWidth="6" strokeLinecap="round" />
+              <path d="M10 44 L27 25" stroke="#2D231E" strokeWidth="2.2" strokeLinecap="round" />
+              <circle cx="35" cy="17" r="12" fill="#E3F7FC" fillOpacity="0.82" stroke="#FF8DA1" strokeWidth="4" />
+              <circle cx="35" cy="17" r="12" fill="none" stroke="#2D231E" strokeWidth="1.8" />
+              <ellipse cx="31" cy="12" rx="3.4" ry="2" transform="rotate(-25 31 12)" fill="#FFFFFF" />
+            </svg>
+          )}
+          {autoFlight.kind === 'duck' && (
+            <svg viewBox="0 0 48 44" className="w-16 h-14 drop-shadow-md">
+              <path d="M8 28 C8 20, 18 20, 24 22 C31 24, 38 21, 40 28 C40 36, 32 39, 22 39 C12 39, 8 35, 8 28 Z" fill="#FFD43B" stroke="#2D231E" strokeWidth="2.8" />
+              <circle cx="30" cy="16" r="9" fill="#FFD43B" stroke="#2D231E" strokeWidth="2.8" />
+              <path d="M38 15 L45 17 L38 20 Z" fill="#F4715E" stroke="#2D231E" strokeWidth="2.2" strokeLinejoin="round" />
+              <circle cx="32" cy="14" r="2" fill="#2D231E" />
+            </svg>
+          )}
+          {autoFlight.kind === 'shape' && (
+            <ShapeSvg
+              id={autoFlight.id as ShapeItem['id']}
+              color={
+                currentShapes.find((s) => s.id === autoFlight.id)?.color ??
+                '#F5B83D'
+              }
+            />
+          )}
+          {autoFlight.kind === 'cleanup' && autoFlight.cleanupKind && (
+            <div className="drop-shadow-md">
+              <CleanupToyArtwork kind={autoFlight.cleanupKind} />
+            </div>
+          )}
+          {autoFlight.kind === 'dressup' && (
+            <DressUpSvg id={autoFlight.id as DressUpDragItem['id']} />
           )}
         </div>
       )}

@@ -144,6 +144,7 @@ export interface ActiveEatingFood {
   id: number;
   snack: SnackItem;
   biteStage: EatingBiteStage;
+  isFavorite?: boolean;
 }
 
 export type PlayedToyVariant = 'bounce' | 'toss' | 'cuddle';
@@ -196,6 +197,7 @@ interface PipCharacterRigProps {
   bathFoamSpots?: BathFoamSpot[];
   waterOn?: boolean;
   activeNudge?: GentleNudgeKind | null;
+  cravedSnack?: SnackItem | null;
   onTickleSpot?: (spot: TickleSpotId, clientX: number, clientY: number) => void;
   onTapPlayedToy?: (
     toy: ActivePlayedToy,
@@ -257,6 +259,7 @@ export const PipCharacterRig: React.FC<PipCharacterRigProps> = ({
   bathFoamSpots = [],
   waterOn = false,
   activeNudge = null,
+  cravedSnack = null,
   onTickleSpot,
   onTapPlayedToy,
   onHeadPat,
@@ -584,7 +587,11 @@ export const PipCharacterRig: React.FC<PipCharacterRigProps> = ({
         spawnBurst('crumb', 10, 0.5, 0.5);
       }
     } else if (activeEatingFood.biteStage === 3) {
-      if (isIceCream) {
+      if (activeEatingFood.isFavorite) {
+        spawnBurst('heart', 11, 0.5, 0.36);
+        spawnBurst('sparkle', 16, 0.5, 0.4);
+        spawnBurst('confetti', 10, 0.5, 0.36);
+      } else if (isIceCream) {
         spawnBurst('sparkle', 12, 0.5, 0.42);
         spawnBurst('confetti', 8, 0.5, 0.38);
       } else {
@@ -592,7 +599,7 @@ export const PipCharacterRig: React.FC<PipCharacterRigProps> = ({
         spawnBurst('sparkle', 9, 0.5, 0.44);
       }
     }
-  }, [activeEatingFood?.id, activeEatingFood?.biteStage]);
+  }, [activeEatingFood?.id, activeEatingFood?.biteStage, activeEatingFood?.isFavorite]);
 
   // Trigger synced particles for active on-stage toy play & Tap-Back reactions
   useEffect(() => {
@@ -1524,21 +1531,40 @@ export const PipCharacterRig: React.FC<PipCharacterRigProps> = ({
         </div>
       )}
 
-      {/* Gentle Floating Thought-Bubble for Hungry / Bath Nudges */}
+      {/* Gentle Floating Thought-Bubble for Species Favorite-Food Craving / Bath Nudges */}
       {activeNudge && (
         <div
           data-testid="pip-nudge-thought"
           data-nudge-kind={activeNudge}
+          data-craved-snack={activeNudge === 'hungry' && cravedSnack ? cravedSnack.id : ''}
           aria-hidden="true"
           className="pointer-events-none absolute top-[6%] right-[2%] sm:right-[4%] z-30 flex flex-col items-center animate-float-gentle"
         >
-          <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-full bg-[#FFFDF7]/96 border-[3px] border-[#2D231E] shadow-[0_5px_0_rgba(45,35,30,0.2)] flex items-center justify-center">
+          <div
+            className={`relative w-16 h-16 sm:w-20 sm:h-20 rounded-full bg-[#FFFDF7]/96 border-[3px] border-[#2D231E] shadow-[0_5px_0_rgba(45,35,30,0.2)] flex items-center justify-center ${
+              activeNudge === 'hungry'
+                ? 'ring-4 ring-[#FFD44A]/70 animate-gold-hint-outline'
+                : ''
+            }`}
+          >
             {activeNudge === 'hungry' ? (
-              <svg viewBox="0 0 64 64" className="w-11 h-11 sm:w-13 sm:h-13">
-                <path d="M16 34 L21 54 H43 L48 34 Z" fill="#F2C27B" stroke="#2D231E" strokeWidth="3.2" strokeLinejoin="round" />
-                <path d="M14 34 C14 21, 24 14, 32 14 C40 14, 50 21, 50 34 Z" fill="#FF8DA1" stroke="#2D231E" strokeWidth="3.2" />
-                <circle cx="32" cy="12" r="5.5" fill="#E94E58" stroke="#2D231E" strokeWidth="2.8" />
-              </svg>
+              cravedSnack ? (
+                <>
+                  <FoodArtwork
+                    id={cravedSnack.id}
+                    className="w-12 h-12 sm:w-14 sm:h-14"
+                  />
+                  <span className="absolute -top-1.5 -right-1 w-5 h-5 rounded-full bg-[#FFD44A] border-2 border-[#2D231E] text-[10px] font-black text-[#2D231E] flex items-center justify-center shadow-sm">
+                    ★
+                  </span>
+                </>
+              ) : (
+                <svg viewBox="0 0 64 64" className="w-11 h-11 sm:w-13 sm:h-13">
+                  <path d="M16 34 L21 54 H43 L48 34 Z" fill="#F2C27B" stroke="#2D231E" strokeWidth="3.2" strokeLinejoin="round" />
+                  <path d="M14 34 C14 21, 24 14, 32 14 C40 14, 50 21, 50 34 Z" fill="#FF8DA1" stroke="#2D231E" strokeWidth="3.2" />
+                  <circle cx="32" cy="12" r="5.5" fill="#E94E58" stroke="#2D231E" strokeWidth="2.8" />
+                </svg>
+              )
             ) : (
               <svg viewBox="0 0 56 52" className="w-11 h-11 sm:w-13 sm:h-13">
                 <circle cx="14" cy="14" r="6" fill="#B5EEFA" stroke="#2D231E" strokeWidth="2.2" />
@@ -1626,24 +1652,53 @@ export const PipCharacterRig: React.FC<PipCharacterRigProps> = ({
           }
 
           return (
-            <div
-              key={activeEatingFood.id}
-              data-testid="active-eating-food"
-              data-snack-id={activeEatingFood.snack.id}
-              data-bite-stage={stage}
-              aria-hidden="true"
-              className="pointer-events-none absolute top-[53%] left-[50%] z-25 transition-all duration-300 ease-out drop-shadow-[0_6px_10px_rgba(45,35,30,0.28)]"
-              style={{
-                transform,
-                opacity,
-                clipPath,
-              }}
-            >
-              <FoodArtwork
-                id={activeEatingFood.snack.id}
-                className="w-16 h-16 sm:w-20 sm:h-20"
-              />
-            </div>
+            <React.Fragment key={activeEatingFood.id}>
+              <div
+                data-testid="active-eating-food"
+                data-snack-id={activeEatingFood.snack.id}
+                data-bite-stage={stage}
+                data-is-favorite={activeEatingFood.isFavorite ? 'true' : 'false'}
+                aria-hidden="true"
+                className="pointer-events-none absolute top-[53%] left-[50%] z-25 transition-all duration-300 ease-out drop-shadow-[0_6px_10px_rgba(45,35,30,0.28)]"
+                style={{
+                  transform,
+                  opacity,
+                  clipPath,
+                }}
+              >
+                <FoodArtwork
+                  id={activeEatingFood.snack.id}
+                  className="w-16 h-16 sm:w-20 sm:h-20"
+                />
+              </div>
+              {stage === 3 && (
+                <div
+                  data-testid="eating-heart-burst"
+                  data-favorite={activeEatingFood.isFavorite ? 'true' : 'false'}
+                  aria-hidden="true"
+                  className="pointer-events-none absolute top-[26%] left-[50%] z-30 flex items-center gap-1.5 animate-favorite-heart-burst"
+                >
+                  {activeEatingFood.isFavorite && (
+                    <span className="text-xl sm:text-2xl text-[#FFD44A] drop-shadow-[0_2px_2px_rgba(45,35,30,0.55)]">
+                      ★
+                    </span>
+                  )}
+                  <svg viewBox="0 0 24 24" className="w-7 h-7 sm:w-8 sm:h-8 drop-shadow-sm">
+                    <path
+                      d="M12 20.5 C12 20.5 3.5 14.8 3.5 8.8 C3.5 5.8 5.8 3.8 8.3 3.8 C10 3.8 11.3 4.8 12 6 C12.7 4.8 14 3.8 15.7 3.8 C18.2 3.8 20.5 5.8 20.5 8.8 C20.5 14.8 12 20.5 12 20.5 Z"
+                      fill="#FF6F8F"
+                      stroke="#2D231E"
+                      strokeWidth="1.8"
+                    />
+                  </svg>
+                  {activeEatingFood.isFavorite && (
+                    <span className="text-xl sm:text-2xl text-[#FFD44A] drop-shadow-[0_2px_2px_rgba(45,35,30,0.55)]">
+                      ✦
+                    </span>
+                  )}
+                </div>
+              )}
+            </React.Fragment>
           );
         })()}
 

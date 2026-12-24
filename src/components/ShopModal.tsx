@@ -10,8 +10,14 @@ import {
   type RoomThemePackId,
 } from '../game/petEngine';
 import { CoinIcon } from './HudIcons';
+import {
+  GOLD_HINT_FADE_START_MS,
+  GOLD_HINT_TOTAL_MS,
+  resolveShopGuideTarget,
+  type ShopGuideTab,
+} from '../game/update1Helpers';
 
-type ShopTab = 'pets' | 'rooms' | 'fun';
+type ShopTab = ShopGuideTab;
 
 interface ShopModalProps {
   coins: number;
@@ -260,7 +266,20 @@ export const ShopModal: React.FC<ShopModalProps> = ({
   onNeedMoreCoins,
   onClose,
 }) => {
-  const [activeTab, setActiveTab] = useState<ShopTab>('pets');
+  const guideTarget = resolveShopGuideTarget({
+    coins,
+    unlockedPetIds,
+    unlockedRoomThemes,
+    unlockedFunIds,
+  });
+
+  const [activeTab, setActiveTab] = useState<ShopTab>(
+    () => guideTarget?.tab ?? 'pets'
+  );
+  const [guideVisible, setGuideVisible] = useState<boolean>(
+    () => guideTarget !== null
+  );
+  const [guideFading, setGuideFading] = useState(false);
   const [wiggleId, setWiggleId] = useState<string | null>(null);
   const timersRef = useRef<number[]>([]);
 
@@ -277,6 +296,28 @@ export const ShopModal: React.FC<ShopModalProps> = ({
       timersRef.current = [];
     };
   }, [onClose]);
+
+  useEffect(() => {
+    if (!guideTarget || !guideVisible) return;
+    setGuideFading(false);
+    const fadeId = window.setTimeout(
+      () => setGuideFading(true),
+      GOLD_HINT_FADE_START_MS
+    );
+    const hideId = window.setTimeout(
+      () => setGuideVisible(false),
+      GOLD_HINT_TOTAL_MS
+    );
+    return () => {
+      window.clearTimeout(fadeId);
+      window.clearTimeout(hideId);
+    };
+  }, [guideTarget?.id, guideVisible]);
+
+  const dismissGuide = () => {
+    setGuideVisible(false);
+    setGuideFading(false);
+  };
 
   const triggerWiggle = (id: string) => {
     setWiggleId(id);
@@ -348,7 +389,10 @@ export const ShopModal: React.FC<ShopModalProps> = ({
           <button
             type="button"
             data-testid="shop-tab-pets"
-            onClick={() => setActiveTab('pets')}
+            onClick={() => {
+              setActiveTab('pets');
+              if (guideTarget?.tab !== 'pets') dismissGuide();
+            }}
             className={`min-h-[48px] flex items-center justify-center gap-2 px-3 py-2 rounded-2xl border-[2.5px] border-[#2D231E] font-display text-sm sm:text-base font-extrabold cursor-pointer transition-all active:scale-95 ${
               activeTab === 'pets'
                 ? 'bg-[#2BA89E] text-[#FFFDF7] shadow-[0_3px_0_#2D231E]'
@@ -361,7 +405,10 @@ export const ShopModal: React.FC<ShopModalProps> = ({
           <button
             type="button"
             data-testid="shop-tab-rooms"
-            onClick={() => setActiveTab('rooms')}
+            onClick={() => {
+              setActiveTab('rooms');
+              if (guideTarget?.tab !== 'rooms') dismissGuide();
+            }}
             className={`min-h-[48px] flex items-center justify-center gap-2 px-3 py-2 rounded-2xl border-[2.5px] border-[#2D231E] font-display text-sm sm:text-base font-extrabold cursor-pointer transition-all active:scale-95 ${
               activeTab === 'rooms'
                 ? 'bg-[#8B72D6] text-[#FFFDF7] shadow-[0_3px_0_#2D231E]'
@@ -374,7 +421,10 @@ export const ShopModal: React.FC<ShopModalProps> = ({
           <button
             type="button"
             data-testid="shop-tab-fun"
-            onClick={() => setActiveTab('fun')}
+            onClick={() => {
+              setActiveTab('fun');
+              if (guideTarget?.tab !== 'fun') dismissGuide();
+            }}
             className={`min-h-[48px] flex items-center justify-center gap-2 px-3 py-2 rounded-2xl border-[2.5px] border-[#2D231E] font-display text-sm sm:text-base font-extrabold cursor-pointer transition-all active:scale-95 ${
               activeTab === 'fun'
                 ? 'bg-[#F5B83D] text-[#2D231E] shadow-[0_3px_0_#2D231E]'
@@ -402,6 +452,10 @@ export const ShopModal: React.FC<ShopModalProps> = ({
               const isLegendary = pet.tier === 'legendary';
               const canAfford = coins >= pet.cost;
               const isWiggling = wiggleId === pet.id;
+              const isGuided =
+                guideVisible &&
+                guideTarget?.tab === 'pets' &&
+                guideTarget.id === pet.id;
 
               return (
                 <button
@@ -409,7 +463,11 @@ export const ShopModal: React.FC<ShopModalProps> = ({
                   type="button"
                   data-testid={`shop-pet-card-${pet.id}`}
                   data-unlocked={isUnlocked ? 'true' : 'false'}
-                  onClick={() => handleCardPress(pet)}
+                  data-shop-guided={isGuided ? 'true' : 'false'}
+                  onClick={() => {
+                    dismissGuide();
+                    handleCardPress(pet);
+                  }}
                   className={`relative overflow-hidden flex flex-col items-center justify-between gap-2 p-3 rounded-[24px] border-[3px] text-center transition-all duration-150 cursor-pointer touch-manipulation select-none active:scale-95 ${
                     isLegendary
                       ? isActive
@@ -422,8 +480,19 @@ export const ShopModal: React.FC<ShopModalProps> = ({
                           : canAfford
                             ? 'border-[#2D231E] bg-[#FFF7DC] shadow-[0_4px_0_#2D231E] ring-3 ring-[#FFD44A]/70 hover:bg-[#FFF0BD]'
                             : 'border-[#2D231E] bg-[#F5EFE6] shadow-[0_4px_0_#2D231E] opacity-92'
-                  } ${isWiggling ? 'animate-snap-wiggle' : ''}`}
+                  } ${isGuided ? 'animate-gold-hint-outline' : ''} ${
+                    isWiggling ? 'animate-snap-wiggle' : ''
+                  }`}
                 >
+                  {isGuided && (
+                    <span
+                      aria-hidden="true"
+                      data-testid="shop-guide-ring"
+                      className={`pointer-events-none absolute inset-0 rounded-[21px] ring-4 ring-[#FFD44A]/85 transition-opacity duration-500 ${
+                        guideFading ? 'opacity-0' : 'opacity-100'
+                      }`}
+                    />
+                  )}
                   {isLegendary && (
                     <>
                       <span
@@ -472,15 +541,48 @@ export const ShopModal: React.FC<ShopModalProps> = ({
                       Switch!
                     </span>
                   ) : (
-                    <span
-                      className={`inline-flex items-center gap-1 px-3 py-1 rounded-full border-2 border-[#2D231E] font-display text-xs font-extrabold ${
-                        canAfford
-                          ? 'bg-[#FFD44A] text-[#2D231E]'
-                          : 'bg-[#EADFD0] text-[#6B574A]'
-                      }`}
-                    >
-                      <CoinIcon className="w-4 h-4 shrink-0" />
-                      {canAfford ? `Hatch! ${pet.cost}` : `${pet.cost}`}
+                    <span className="relative inline-flex flex-col items-center">
+                      {isGuided && (
+                        <span
+                          aria-hidden="true"
+                          data-testid="shop-guide-arrow"
+                          className={`pointer-events-none absolute -left-8 top-1/2 -translate-y-1/2 -rotate-90 z-20 transition-opacity duration-500 ${
+                            guideFading ? 'opacity-0' : 'opacity-100'
+                          }`}
+                        >
+                          <svg
+                            viewBox="0 0 28 28"
+                            className="w-7 h-7 animate-guide-arrow-bounce drop-shadow-[0_2px_4px_rgba(45,35,30,0.35)]"
+                          >
+                            <path
+                              d="M14 3 V19 M7 13 L14 21 L21 13"
+                              fill="none"
+                              stroke="#FFD44A"
+                              strokeWidth="5.5"
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                            />
+                            <path
+                              d="M14 3 V19 M7 13 L14 21 L21 13"
+                              fill="none"
+                              stroke="#8A5A12"
+                              strokeWidth="2"
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                            />
+                          </svg>
+                        </span>
+                      )}
+                      <span
+                        className={`inline-flex items-center gap-1 px-3 py-1 rounded-full border-2 border-[#2D231E] font-display text-xs font-extrabold ${
+                          canAfford
+                            ? 'bg-[#FFD44A] text-[#2D231E]'
+                            : 'bg-[#EADFD0] text-[#6B574A]'
+                        } ${isGuided ? 'ring-3 ring-[#FFD44A]/80' : ''}`}
+                      >
+                        <CoinIcon className="w-4 h-4 shrink-0" />
+                        {canAfford ? `Hatch! ${pet.cost}` : `${pet.cost}`}
+                      </span>
                     </span>
                   )}
                 </button>
@@ -498,13 +600,19 @@ export const ShopModal: React.FC<ShopModalProps> = ({
               const isActive = activeRoomTheme === theme.id;
               const canAfford = coins >= theme.cost;
               const isWiggling = wiggleId === `room-${theme.id}`;
+              const isGuided =
+                guideVisible &&
+                guideTarget?.tab === 'rooms' &&
+                guideTarget.id === theme.id;
 
               return (
                 <button
                   key={theme.id}
                   type="button"
                   data-testid={`shop-room-card-${theme.id}`}
+                  data-shop-guided={isGuided ? 'true' : 'false'}
                   onClick={() => {
+                    dismissGuide();
                     if (!isUnlocked && !canAfford) {
                       triggerWiggle(`room-${theme.id}`);
                       onNeedMoreCoins(theme.label, theme.cost - coins);
@@ -512,7 +620,7 @@ export const ShopModal: React.FC<ShopModalProps> = ({
                     }
                     onSelectOrUnlockRoomTheme?.(theme.id);
                   }}
-                  className={`flex flex-col items-center justify-between gap-2.5 p-3.5 rounded-[24px] border-[3px] border-[#2D231E] text-center cursor-pointer active:scale-95 transition-all ${
+                  className={`relative flex flex-col items-center justify-between gap-2.5 p-3.5 rounded-[24px] border-[3px] border-[#2D231E] text-center cursor-pointer active:scale-95 transition-all ${
                     isActive
                       ? 'bg-[#F0ECFF] shadow-[0_5px_0_#2D231E] ring-4 ring-[#8B72D6]/45'
                       : isUnlocked
@@ -520,8 +628,19 @@ export const ShopModal: React.FC<ShopModalProps> = ({
                         : canAfford
                           ? 'bg-[#FFF7DC] shadow-[0_4px_0_#2D231E] hover:bg-[#FFF0BD]'
                           : 'bg-[#F5EFE6] shadow-[0_4px_0_#2D231E]'
-                  } ${isWiggling ? 'animate-snap-wiggle' : ''}`}
+                  } ${isGuided ? 'animate-gold-hint-outline' : ''} ${
+                    isWiggling ? 'animate-snap-wiggle' : ''
+                  }`}
                 >
+                  {isGuided && (
+                    <span
+                      aria-hidden="true"
+                      data-testid="shop-guide-ring"
+                      className={`pointer-events-none absolute inset-0 rounded-[21px] ring-4 ring-[#FFD44A]/85 transition-opacity duration-500 ${
+                        guideFading ? 'opacity-0' : 'opacity-100'
+                      }`}
+                    />
+                  )}
                   <div
                     className="w-16 h-16 rounded-2xl border-[2.5px] border-[#2D231E] flex items-center justify-center shadow-inner"
                     style={{ backgroundColor: theme.accent }}
@@ -546,15 +665,48 @@ export const ShopModal: React.FC<ShopModalProps> = ({
                       Use!
                     </span>
                   ) : (
-                    <span
-                      className={`inline-flex items-center gap-1 px-3 py-1 rounded-full border-2 border-[#2D231E] font-display text-xs font-extrabold ${
-                        canAfford
-                          ? 'bg-[#FFD44A] text-[#2D231E]'
-                          : 'bg-[#EADFD0] text-[#6B574A]'
-                      }`}
-                    >
-                      <CoinIcon className="w-4 h-4 shrink-0" />
-                      {theme.cost}
+                    <span className="relative inline-flex flex-col items-center">
+                      {isGuided && (
+                        <span
+                          aria-hidden="true"
+                          data-testid="shop-guide-arrow"
+                          className={`pointer-events-none absolute -left-8 top-1/2 -translate-y-1/2 -rotate-90 z-20 transition-opacity duration-500 ${
+                            guideFading ? 'opacity-0' : 'opacity-100'
+                          }`}
+                        >
+                          <svg
+                            viewBox="0 0 28 28"
+                            className="w-7 h-7 animate-guide-arrow-bounce drop-shadow-[0_2px_4px_rgba(45,35,30,0.35)]"
+                          >
+                            <path
+                              d="M14 3 V19 M7 13 L14 21 L21 13"
+                              fill="none"
+                              stroke="#FFD44A"
+                              strokeWidth="5.5"
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                            />
+                            <path
+                              d="M14 3 V19 M7 13 L14 21 L21 13"
+                              fill="none"
+                              stroke="#8A5A12"
+                              strokeWidth="2"
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                            />
+                          </svg>
+                        </span>
+                      )}
+                      <span
+                        className={`inline-flex items-center gap-1 px-3 py-1 rounded-full border-2 border-[#2D231E] font-display text-xs font-extrabold ${
+                          canAfford
+                            ? 'bg-[#FFD44A] text-[#2D231E]'
+                            : 'bg-[#EADFD0] text-[#6B574A]'
+                        } ${isGuided ? 'ring-3 ring-[#FFD44A]/80' : ''}`}
+                      >
+                        <CoinIcon className="w-4 h-4 shrink-0" />
+                        {canAfford ? `Buy ${theme.cost}` : `${theme.cost}`}
+                      </span>
                     </span>
                   )}
                 </button>
@@ -574,13 +726,19 @@ export const ShopModal: React.FC<ShopModalProps> = ({
                   : isUnlocked;
               const canAfford = coins >= upgrade.cost;
               const isWiggling = wiggleId === `fun-${upgrade.id}`;
+              const isGuided =
+                guideVisible &&
+                guideTarget?.tab === 'fun' &&
+                guideTarget.id === upgrade.id;
 
               return (
                 <button
                   key={upgrade.id}
                   type="button"
                   data-testid={`shop-fun-card-${upgrade.id}`}
+                  data-shop-guided={isGuided ? 'true' : 'false'}
                   onClick={() => {
+                    dismissGuide();
                     if (!isUnlocked && !canAfford) {
                       triggerWiggle(`fun-${upgrade.id}`);
                       onNeedMoreCoins(upgrade.label, upgrade.cost - coins);
@@ -588,7 +746,7 @@ export const ShopModal: React.FC<ShopModalProps> = ({
                     }
                     onSelectOrUnlockFun?.(upgrade.id);
                   }}
-                  className={`flex flex-col items-center justify-between gap-2.5 p-3.5 rounded-[24px] border-[3px] border-[#2D231E] text-center cursor-pointer active:scale-95 transition-all ${
+                  className={`relative flex flex-col items-center justify-between gap-2.5 p-3.5 rounded-[24px] border-[3px] border-[#2D231E] text-center cursor-pointer active:scale-95 transition-all ${
                     isTrailActive
                       ? 'bg-[#FFF7DC] shadow-[0_5px_0_#2D231E] ring-4 ring-[#F5B83D]/50'
                       : isUnlocked
@@ -596,8 +754,19 @@ export const ShopModal: React.FC<ShopModalProps> = ({
                         : canAfford
                           ? 'bg-[#FFF7DC] shadow-[0_4px_0_#2D231E] hover:bg-[#FFF0BD]'
                           : 'bg-[#F5EFE6] shadow-[0_4px_0_#2D231E]'
-                  } ${isWiggling ? 'animate-snap-wiggle' : ''}`}
+                  } ${isGuided ? 'animate-gold-hint-outline' : ''} ${
+                    isWiggling ? 'animate-snap-wiggle' : ''
+                  }`}
                 >
+                  {isGuided && (
+                    <span
+                      aria-hidden="true"
+                      data-testid="shop-guide-ring"
+                      className={`pointer-events-none absolute inset-0 rounded-[21px] ring-4 ring-[#FFD44A]/85 transition-opacity duration-500 ${
+                        guideFading ? 'opacity-0' : 'opacity-100'
+                      }`}
+                    />
+                  )}
                   <div
                     className="w-16 h-16 rounded-2xl border-[2.5px] border-[#2D231E] flex items-center justify-center shadow-inner"
                     style={{ backgroundColor: upgrade.accent }}
@@ -622,15 +791,48 @@ export const ShopModal: React.FC<ShopModalProps> = ({
                       Turn On!
                     </span>
                   ) : (
-                    <span
-                      className={`inline-flex items-center gap-1 px-3 py-1 rounded-full border-2 border-[#2D231E] font-display text-xs font-extrabold ${
-                        canAfford
-                          ? 'bg-[#FFD44A] text-[#2D231E]'
-                          : 'bg-[#EADFD0] text-[#6B574A]'
-                      }`}
-                    >
-                      <CoinIcon className="w-4 h-4 shrink-0" />
-                      {upgrade.cost}
+                    <span className="relative inline-flex flex-col items-center">
+                      {isGuided && (
+                        <span
+                          aria-hidden="true"
+                          data-testid="shop-guide-arrow"
+                          className={`pointer-events-none absolute -left-8 top-1/2 -translate-y-1/2 -rotate-90 z-20 transition-opacity duration-500 ${
+                            guideFading ? 'opacity-0' : 'opacity-100'
+                          }`}
+                        >
+                          <svg
+                            viewBox="0 0 28 28"
+                            className="w-7 h-7 animate-guide-arrow-bounce drop-shadow-[0_2px_4px_rgba(45,35,30,0.35)]"
+                          >
+                            <path
+                              d="M14 3 V19 M7 13 L14 21 L21 13"
+                              fill="none"
+                              stroke="#FFD44A"
+                              strokeWidth="5.5"
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                            />
+                            <path
+                              d="M14 3 V19 M7 13 L14 21 L21 13"
+                              fill="none"
+                              stroke="#8A5A12"
+                              strokeWidth="2"
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                            />
+                          </svg>
+                        </span>
+                      )}
+                      <span
+                        className={`inline-flex items-center gap-1 px-3 py-1 rounded-full border-2 border-[#2D231E] font-display text-xs font-extrabold ${
+                          canAfford
+                            ? 'bg-[#FFD44A] text-[#2D231E]'
+                            : 'bg-[#EADFD0] text-[#6B574A]'
+                        } ${isGuided ? 'ring-3 ring-[#FFD44A]/80' : ''}`}
+                      >
+                        <CoinIcon className="w-4 h-4 shrink-0" />
+                        {canAfford ? `Buy ${upgrade.cost}` : `${upgrade.cost}`}
+                      </span>
                     </span>
                   )}
                 </button>
